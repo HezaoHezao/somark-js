@@ -245,12 +245,43 @@ export function saveConfig(values: Record<string, string>): void {
     const parsedValue = entry.parse(values[key])
     entry.validate(key, parsedValue)
   }
-  const dir = path.dirname(CONFIG_FILE)
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
-  const existing = loadTomlConfig()
-  const merged = { ...existing, ...values }
-  const lines = Object.entries(merged).map(([k, v]) => `${k} = "${v}"`)
-  fs.writeFileSync(CONFIG_FILE, lines.join('\n') + '\n', 'utf-8')
+  updateConfigFile(values)
+}
+
+/** Remove values from the config file. */
+export function clearConfig(...keys: ConfigKey[]): void {
+  if (!fs.existsSync(CONFIG_FILE)) return
+  updateConfigFile(Object.fromEntries(keys.map(key => [key, undefined])))
+}
+
+function keyOfLine(line: string): string | undefined {
+  const trimmed = stripTomlComment(line).trim()
+  const separatorIndex = trimmed.indexOf('=')
+  if (!trimmed || trimmed.startsWith('[') || separatorIndex === -1) return undefined
+  return trimmed.slice(0, separatorIndex).trim()
+}
+
+/** Change only the given keys. The file is shared with the Python CLI, so every other line stays as it is. */
+function updateConfigFile(changes: Record<string, string | undefined>): void {
+  const existing = fs.existsSync(CONFIG_FILE) ? fs.readFileSync(CONFIG_FILE, 'utf-8') : ''
+  const pending = new Map(Object.entries(changes))
+  const lines: string[] = []
+  for (const line of existing.replace(/\s+$/, '').split(/\r?\n/)) {
+    const key = keyOfLine(line)
+    if (key === undefined || !Object.hasOwn(changes, key)) {
+      lines.push(line)
+      continue
+    }
+    const value = pending.get(key)
+    pending.delete(key)
+    if (value !== undefined) lines.push(`${key} = ${JSON.stringify(value)}`)
+  }
+  const added = [...pending].flatMap(([key, value]) => value === undefined ? [] : [`${key} = ${JSON.stringify(value)}`])
+  const firstSection = lines.findIndex(line => stripTomlComment(line).trim().startsWith('['))
+  lines.splice(firstSection === -1 ? lines.length : firstSection, 0, ...added)
+
+  fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true })
+  fs.writeFileSync(CONFIG_FILE, lines.filter((line, index) => index > 0 || line !== '').join('\n') + '\n', 'utf-8')
   try {
     fs.chmodSync(CONFIG_FILE, 0o600)
   } catch {

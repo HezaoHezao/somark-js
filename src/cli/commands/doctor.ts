@@ -2,9 +2,11 @@ import { Command } from 'commander'
 import chalk from 'chalk'
 import * as path from 'path'
 import * as fs from 'fs'
+import { maskKey } from '../../auth/credential-choice.js'
 import { describeVendorSource, findVendorLocation, validateVendorLocation } from '../../resources/preview.js'
 import { examples } from '../help.js'
 import { printWarning } from '../output.js'
+import { gatherCredentials } from '../runtime.js'
 
 const VIEWER_REPO_URL = 'https://github.com/SoMarkAI/SoMarkDownViewer.git'
 
@@ -110,15 +112,14 @@ async function runChecks(): Promise<void> {
     printWarning('@hyzyla/pdfium not installed. Run: npm install somark-js')
   }
 
-  // API key
-  const { resolveConfig } = await import('../../config.js')
-  const cfg = resolveConfig()
-  if (cfg.apiKey) {
-    const k = cfg.apiKey
-    const masked = k.length > 8 ? `${k.slice(0, 4)}...${k.slice(-4)}` : '***'
-    console.log(chalk.green(`✓ API key configured (${masked})`))
+  // credentials
+  const { use, session, key } = await gatherCredentials()
+  if (use === 'session' && session) {
+    console.log(chalk.green(`✓ Application authorization configured (project ${session.projectName})`))
+  } else if (use === 'api_key' && key) {
+    console.log(chalk.green(`✓ API key configured (${maskKey(key.value)})`))
   } else {
-    printWarning('API key not configured. Run: somark login')
+    printWarning('Not logged in. Run: somark login')
   }
 
   // preview assets

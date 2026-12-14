@@ -6,6 +6,7 @@ import { AuthenticationError } from '../src/errors'
 function createMockHttp(apiKey: string | undefined): HttpClient {
   return {
     getApiKey: () => apiKey,
+    hasSession: () => false,
     post: vi.fn(),
   } as unknown as HttpClient
 }
@@ -33,6 +34,37 @@ describe('UsageClient', () => {
     expect(usage.remainingPaidPages).toBe(104410)
     expect(usage.remainingFreePagesToday).toBe(295)
     expect(usage.remainingFreePagesThisMonth).toBe(578)
+  })
+
+  it('sends the filters and reads usage per project', async () => {
+    const http = createMockHttp('sk-test')
+    const post = http.post as ReturnType<typeof vi.fn>
+    post.mockResolvedValue({
+      code: 0, message: '',
+      data: {
+        daily_free_limit: 500,
+        usage: {
+          range: { start_date: null, end_date: '2026-12-10' },
+          total_pages: 163,
+          projects: [
+            { project_id: 'prj_60', project_name: '合同解析', total_pages: 63 },
+            { project_id: null, project_name: null, total_pages: 100 },
+          ],
+        },
+      },
+    })
+    const usage = await new UsageClient(http).get({ projectId: 'prj_60', endDate: '2026-12-10' })
+    expect(post).toHaveBeenCalledWith('/usage', { project_id: 'prj_60', end_date: '2026-12-10' })
+    expect(usage.dailyFreeLimit).toBe(500)
+    expect(usage.monthlyFreeLimit).toBeNull()
+    expect(usage.usage?.range).toEqual({ startDate: null, endDate: '2026-12-10' })
+    expect(usage.usage?.projects[1]).toEqual({ projectId: null, projectName: '', totalPages: 100 })
+  })
+
+  it('has no usage block when the server sends none', async () => {
+    const http = createMockHttp('sk-test')
+    ;(http.post as ReturnType<typeof vi.fn>).mockResolvedValue({ code: 0, data: {} })
+    expect((await new UsageClient(http).get()).usage).toBeNull()
   })
 
   it('emits API warnings from the resource layer', async () => {

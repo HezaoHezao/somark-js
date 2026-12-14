@@ -81,6 +81,35 @@ describe('resolveConfig', () => {
     }
   })
 
+  it('changes only its own keys in the file it shares with the Python CLI', async () => {
+    vi.resetModules()
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'somark-js-config-'))
+    vi.doMock('os', () => ({ homedir: () => tempDir }))
+
+    try {
+      const { saveConfig, clearConfig, getConfigValue, CONFIG_FILE } = await import('../src/config')
+      clearConfig('api_key')
+      expect(fs.existsSync(CONFIG_FILE)).toBe(false)
+
+      fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true })
+      fs.writeFileSync(CONFIG_FILE, '# mine\nactive_mode = "auto"\napi_key = "sk-old" # note\nprivate_base_url = "http://10.0.0.1"\n')
+      saveConfig({ api_key: 'sk-"new"', base_url: 'https://somark.cn/api/v1' })
+      expect(fs.readFileSync(CONFIG_FILE, 'utf-8')).toBe(
+        '# mine\nactive_mode = "auto"\napi_key = "sk-\\"new\\""\nprivate_base_url = "http://10.0.0.1"\nbase_url = "https://somark.cn/api/v1"\n',
+      )
+      expect(getConfigValue('api_key')).toBe('sk-"new"')
+
+      clearConfig('api_key', 'base_url')
+      expect(fs.readFileSync(CONFIG_FILE, 'utf-8')).toBe(
+        '# mine\nactive_mode = "auto"\nprivate_base_url = "http://10.0.0.1"\n',
+      )
+    } finally {
+      vi.doUnmock('os')
+      vi.resetModules()
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
   it('masks api keys for display', () => {
     expect(maskConfigValue('api_key', 'sk-1234567890')).toBe('sk-1...7890')
     expect(maskConfigValue('api_key', 'sk-test')).toBe('***')

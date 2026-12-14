@@ -14,6 +14,20 @@ export class AuthenticationError extends SoMarkError {
   }
 }
 
+/** The API refused this credential (HTTP 401 or 403). */
+export class CredentialRejectedError extends AuthenticationError {
+  constructor(
+    message = 'Credential rejected',
+    code = -1,
+    readonly statusCode?: number,
+    /** Stable reason from the API, e.g. `key_without_project`. */
+    readonly reason?: string,
+  ) {
+    super(message, code)
+    this.name = 'CredentialRejectedError'
+  }
+}
+
 export class InsufficientBalanceError extends SoMarkError {
   constructor(message = 'Insufficient balance', code = -1) {
     super(message, code)
@@ -64,7 +78,12 @@ export class InvalidParamError extends SoMarkError {
 }
 
 export class APIError extends SoMarkError {
-  constructor(message = 'API error', code = -1) {
+  constructor(
+    message = 'API error',
+    code = -1,
+    readonly statusCode?: number,
+    readonly reason?: string,
+  ) {
     super(message, code)
     this.name = 'APIError'
   }
@@ -101,6 +120,7 @@ const CODE_TO_ERROR: Record<number, new (message: string, code: number) => SoMar
   1133: InvalidParamError,
   1137: ParseFailedError,
   1138: APIError,
+  1206: InvalidParamError,
 }
 
 export function raiseForCode(code: number, message: string = ''): never {

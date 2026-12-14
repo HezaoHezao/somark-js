@@ -1,7 +1,9 @@
 import { Command } from 'commander'
 import chalk from 'chalk'
+import { nowSeconds } from '../../auth/session.js'
 import { saveConfig, getConfigValue, listResolvedConfig, maskConfigValue } from '../../config.js'
 import { examples } from '../help.js'
+import { cliSessions } from '../sessions.js'
 
 export function registerConfigCommand(program: Command): void {
   const config = program
@@ -17,6 +19,8 @@ export function registerConfigCommand(program: Command): void {
     .action((key: string, value: string, opts: { show?: boolean }) => {
       try {
         saveConfig({ [key]: value })
+        // Setting the key again makes it the newer configuration, even when its value is unchanged.
+        if (key === 'api_key') cliSessions().state.markKey('file', value.trim(), nowSeconds())
         const displayValue = opts.show ? value : maskConfigValue(key, value)
         console.log(chalk.green(`✓ Set ${key} = ${displayValue}`))
       } catch (e) {

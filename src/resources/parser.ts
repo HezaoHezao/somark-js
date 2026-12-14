@@ -1,9 +1,10 @@
+import { randomUUID } from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
 import { HttpClient } from '../http.js'
 import { ParseResponse, ExtractConfig, ElementFormats, Task } from '../models.js'
 export { Task } from '../models.js'
-import { AuthenticationError } from '../errors.js'
+import { AuthenticationError, ParseFailedError } from '../errors.js'
 import { collectApiWarnings, emitWarnings } from '../warnings.js'
 import {
   attachWarnings,
@@ -21,6 +22,24 @@ export interface ParseOptions {
   fileList?: boolean
 }
 
+/** Statuses of a task that is still running, or done but returned without its result. */
+const UNFINISHED_STATUSES = new Set(['waiting', 'queuing', 'processing', 'converting', 'success'])
+const FOLLOW_MIN_TIMEOUT_SECONDS = 120
+
+/**
+ * A retried /parse/sync can hit the task its first attempt created. The API then answers with that task's
+ * snapshot (code 0, no result) instead of waiting. Returns the task to follow.
+ */
+function unfinishedTaskId(result: Record<string, unknown>): string | undefined {
+  const data = result.data as Record<string, unknown> | undefined
+  if (!data || (data.result !== undefined && data.result !== null)) return undefined
+  const status = String(data.status ?? '').trim().toLowerCase()
+  const taskId = data.task_id
+  if (typeof taskId !== 'string' || !taskId) return undefined
+  if (status === 'failed') throw new ParseFailedError(`Task ${taskId} failed`)
+  return UNFINISHED_STATUSES.has(status) ? taskId : undefined
+}
+
 export class DocumentParser {
   private _http: HttpClient
 
@@ -29,8 +48,8 @@ export class DocumentParser {
   }
 
   private checkApiKey(): void {
-    if (!this._http.getApiKey()) {
-      throw new AuthenticationError('apiKey is required for parser operations.')
+    if (!this._http.getApiKey() && !this._http.hasSession()) {
+      throw new AuthenticationError('No credential for parsing. Run `somark login`, or pass an API key (apiKey or SOMARK_API_KEY).')
     }
   }
 
@@ -50,9 +69,18 @@ export class DocumentParser {
     const data = buildParseData({ formats: opts.formats ?? ['md'], elementFormats: opts.elementFormats, extractConfig: opts.extractConfig })
     const buffer = fs.readFileSync(opts.file)
     const fileName = path.basename(opts.file)
-    const result = await this._http.post('/parse/sync', data, { name: fileName, buffer, mimeType: 'application/octet-stream' })
-    const response = ParseResponse.fromApi(result)
-    emitWarnings(response.warnings)
+    const upload = { name: fileName, buffer, mimeType: 'application/octet-stream' }
+    const result = await this._http.post('/parse/sync', data, upload, { 'Idempotency-Key': randomUUID() })
+    const taskId = unfinishedTaskId(result)
+    let response: ParseResponse
+    if (taskId) {
+      response = await this.task(taskId).wait({
+        timeout: Math.max(this._http.timeoutSeconds || 0, FOLLOW_MIN_TIMEOUT_SECONDS),
+      })
+    } else {
+      response = ParseResponse.fromApi(result)
+      emitWarnings(response.warnings)
+    }
     response.sourceFileName = fileName
     return response
   }
@@ -77,7 +105,8 @@ export class DocumentParser {
     const data = buildParseData({ formats: opts.formats ?? ['md'], elementFormats: opts.elementFormats, extractConfig: opts.extractConfig })
     const buffer = fs.readFileSync(opts.file)
     const fileName = path.basename(opts.file)
-    const result = await this._http.post('/parse/async', data, { name: fileName, buffer, mimeType: 'application/octet-stream' })
+    const upload = { name: fileName, buffer, mimeType: 'application/octet-stream' }
+    const result = await this._http.post('/parse/async', data, upload, { 'Idempotency-Key': randomUUID() })
     const taskId = ((result.data as Record<string, unknown>)?.task_id as string) ?? ''
     const warnings = collectApiWarnings(result)
     emitWarnings(warnings)
