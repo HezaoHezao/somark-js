@@ -1,6 +1,9 @@
 import { Command } from 'commander'
 import chalk from 'chalk'
+import * as fs from 'fs'
 import ora from 'ora'
+import { enforceOxrInputLimits, isOxrEndpoint, resolveConfig } from '../../config.js'
+import { InvalidParamError } from '../../errors.js'
 import {
   normalizeSaveFormats,
   planOutput,
@@ -10,7 +13,7 @@ import {
 } from '../../models.js'
 import { examples } from '../help.js'
 import { resolveCliFileInputs } from '../../resources/parse-core.js'
-import { isCredentialOrConnectionError, makeClient } from '../runtime.js'
+import { globalOptions, isCredentialOrConnectionError, makeClient } from '../runtime.js'
 
 export function registerParseCommand(program: Command): void {
   program
@@ -63,6 +66,12 @@ export function registerParseCommand(program: Command): void {
 
       try {
         const client = await makeClient(cmd)
+        if (files.length) {
+          const missing = files.filter(file => !fs.existsSync(file))
+          if (missing.length) throw new InvalidParamError(`File not found: ${missing.join(', ')}`)
+          const { apiKey, baseUrl } = globalOptions(cmd)
+          if (isOxrEndpoint(resolveConfig({ apiKey, baseUrl }).baseUrl)) await enforceOxrInputLimits(files)
+        }
         if (opts.taskId) {
           const task = client.parser.task(opts.taskId as string)
           if (opts.wait) {

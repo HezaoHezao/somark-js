@@ -1,6 +1,7 @@
 import { HttpClient } from '../http.js'
 import { Usage } from '../models.js'
 import { AuthenticationError } from '../errors.js'
+import { requireParserCredentials } from './parser.js'
 import { emitWarnings } from '../warnings.js'
 
 /** Filters for the pages used. The remaining pages are always the whole account's. */
@@ -18,8 +19,10 @@ export class UsageClient {
   }
 
   async get(query: UsageQuery = {}): Promise<Usage> {
-    if (!this._http.getApiKey() && !this._http.hasSession()) {
-      throw new AuthenticationError('No credential for usage queries. Run `somark login`, or pass an API key (apiKey or SOMARK_API_KEY).')
+    // /usage takes an API key or a session's token. A private deployment parses without a key, but usage still needs one.
+    requireParserCredentials(this._http)
+    if (!this._http.hasSession() && !this._http.getApiKey()) {
+      throw new AuthenticationError('An API key or application authorization is required for usage queries.')
     }
     const form: Record<string, string> = {}
     if (query.projectId) form.project_id = query.projectId

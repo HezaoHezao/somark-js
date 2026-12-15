@@ -1,4 +1,4 @@
-import { resolveConfig } from './config.js'
+import { DEFAULT_BASE_URL, resolveConfig } from './config.js'
 import { HttpClient, type SessionCredential } from './http.js'
 import { DocumentParser } from './resources/parser.js'
 import { UsageClient } from './resources/usage.js'
@@ -27,9 +27,12 @@ export class SoMark {
     this._http = new HttpClient({
       apiKey: session ? undefined : cfg.apiKey,
       session,
-      baseUrl: cfg.baseUrl,
+      baseUrl: cfg.baseUrl || (cfg.requestBlocked ? '' : DEFAULT_BASE_URL),
       timeout: cfg.timeout,
       maxRetries: cfg.maxRetries,
+      requestBlocked: cfg.requestBlocked,
+      privateBaseUrl: cfg.privateBaseUrl,
+      activeMode: cfg.activeMode,
     })
     this.parser = new DocumentParser(this._http)
     this.usage = new UsageClient(this._http)

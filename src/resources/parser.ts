@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
+import { allowsMissingApiKey, enforceOxrInputLimits, isOxrEndpoint } from '../config.js'
 import { HttpClient } from '../http.js'
 import { ParseResponse, ExtractConfig, ElementFormats, Task } from '../models.js'
 export { Task } from '../models.js'
@@ -40,6 +41,24 @@ function unfinishedTaskId(result: Record<string, unknown>): string | undefined {
   return UNFINISHED_STATUSES.has(status) ? taskId : undefined
 }
 
+/** The free tier's limits apply only when this request goes to the free tier. */
+async function enforceOxrForHttp(http: HttpClient, files: string[]): Promise<void> {
+  if (isOxrEndpoint(http.getBaseUrl())) await enforceOxrInputLimits(files)
+}
+
+export function requireParserCredentials(http: HttpClient): void {
+  if (http.hasSession()) return
+  const blocked = http.getRequestBlocked()
+  if (blocked) throw new AuthenticationError(blocked)
+  if (http.getApiKey()) return
+  const base = http.getBaseUrl()
+  if (allowsMissingApiKey(base, http.getPrivateBaseUrl())) return
+  if (!base.trim()) {
+    throw new AuthenticationError('active_mode=private requires private_base_url. Run: somark login --url <private-base>')
+  }
+  throw new AuthenticationError('api_key is required for parser operations.')
+}
+
 export class DocumentParser {
   private _http: HttpClient
 
@@ -48,9 +67,7 @@ export class DocumentParser {
   }
 
   private checkApiKey(): void {
-    if (!this._http.getApiKey() && !this._http.hasSession()) {
-      throw new AuthenticationError('No credential for parsing. Run `somark login`, or pass an API key (apiKey or SOMARK_API_KEY).')
-    }
+    requireParserCredentials(this._http)
   }
 
   private async pollTask(taskId: string): Promise<Record<string, unknown>> {
@@ -92,6 +109,7 @@ export class DocumentParser {
     this.checkApiKey()
     const { files, isBatch } = resolveFileInputs(opts.file, opts.fileList)
     ensureFilesExist(files)
+    await enforceOxrForHttp(this._http, files)
     const { results: responses, warnings } = await runLimited(files, file => this.parseOne({ ...opts, file }))
     if (isBatch) {
       emitWarnings(warnings)
@@ -120,6 +138,7 @@ export class DocumentParser {
     this.checkApiKey()
     const { files, isBatch } = resolveFileInputs(opts.file, opts.fileList)
     ensureFilesExist(files)
+    await enforceOxrForHttp(this._http, files)
     const { results: tasks, warnings } = await runLimited(files, file => this.createOne({ ...opts, file }))
     if (isBatch) {
       emitWarnings(warnings)

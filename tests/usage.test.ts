@@ -3,10 +3,13 @@ import { UsageClient } from '../src/resources/usage'
 import { HttpClient } from '../src/http'
 import { AuthenticationError } from '../src/errors'
 
-function createMockHttp(apiKey: string | undefined): HttpClient {
+function createMockHttp(apiKey: string | undefined, baseUrl = 'https://somark.cn/api/v1'): HttpClient {
   return {
     getApiKey: () => apiKey,
     hasSession: () => false,
+    getBaseUrl: () => baseUrl,
+    getRequestBlocked: () => undefined,
+    getPrivateBaseUrl: () => undefined,
     post: vi.fn(),
   } as unknown as HttpClient
 }
@@ -16,6 +19,14 @@ describe('UsageClient', () => {
     const http = createMockHttp(undefined)
     const resource = new UsageClient(http)
     await expect(resource.get()).rejects.toThrow(AuthenticationError)
+  })
+
+  it('needs a credential even where parsing goes without one', async () => {
+    for (const base of ['https://free-oxr.somark.cn/api/v1', 'https://private.example/api/v1']) {
+      const http = createMockHttp(undefined, base)
+      await expect(new UsageClient(http).get()).rejects.toThrow('An API key or application authorization is required for usage queries.')
+      expect(http.post).not.toHaveBeenCalled()
+    }
   })
 
   it('returns Usage object', async () => {

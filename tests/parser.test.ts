@@ -8,10 +8,13 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 
-function createMockHttp(apiKey: string | undefined): HttpClient {
+function createMockHttp(apiKey: string | undefined, baseUrl = 'https://somark.cn/api/v1'): HttpClient {
   return {
     getApiKey: () => apiKey,
     hasSession: () => false,
+    getBaseUrl: () => baseUrl,
+    getRequestBlocked: () => undefined,
+    getPrivateBaseUrl: () => undefined,
     post: vi.fn(),
   } as unknown as HttpClient
 }

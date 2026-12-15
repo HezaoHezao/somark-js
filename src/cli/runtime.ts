@@ -9,10 +9,10 @@ import {
 } from '../auth/credential-choice.js'
 import { AuthUnavailableError, SessionExpiredError, SessionStoreError } from '../auth/errors.js'
 import type { SessionManager } from '../auth/session-manager.js'
-import { nowSeconds } from '../auth/session.js'
+import { nowSeconds, type Session } from '../auth/session.js'
 import { sameOrigin } from '../auth/sites.js'
 import { SoMark } from '../client.js'
-import { getConfigValue } from '../config.js'
+import { getConfigValue, resolveConfig } from '../config.js'
 import { AuthenticationError, ConnectionError } from '../errors.js'
 import { cliSessions } from './sessions.js'
 
@@ -40,31 +40,31 @@ export function configuredApiKey(sessions: SessionManager): ApiKey | undefined {
   return undefined
 }
 
-export interface MachineCredentials extends Credentials {
-  /** The configured API address that keeps the session from being used, if any. */
-  blockedBy?: string
-}
-
 /**
- * The credentials on this machine and the one a request uses. The session is only for the API origin the
- * login returned: an address configured for another host takes it out of the choice.
+ * The two official credentials on this machine, and the one a request uses. Only the auto tier uses them:
+ * the free tier takes none, a private deployment only its own key.
  */
 export async function gatherCredentials(
   opts: GlobalOptions = {},
   sessions: SessionManager = cliSessions(),
-): Promise<MachineCredentials> {
+): Promise<Credentials> {
+  let mode: string
+  try {
+    mode = resolveConfig({ apiKey: opts.apiKey, baseUrl: opts.baseUrl }).activeMode
+  } catch {
+    mode = 'auto'
+  }
+  if (mode !== 'auto') return { use: 'none' }
   const key: ApiKey | undefined = opts.apiKey
     ? { value: opts.apiKey, source: 'option' }
     : configuredApiKey(sessions)
   const session = opts.apiKey ? undefined : await sessions.load()
-  const chosen = chooseCredential(session, key)
-  const target = configuredBaseUrl(opts)
-  if (chosen.use !== 'session' || !session || !target || sameOrigin(target, session.baseUrl)) return chosen
-  return { ...chosen, use: key ? 'api_key' : 'none', blockedBy: target }
+  return chooseCredential(session, key)
 }
 
-function configuredBaseUrl(opts: GlobalOptions): string | undefined {
-  return opts.baseUrl ?? (process.env.SOMARK_BASE_URL || getConfigValue('base_url') || undefined)
+/** The session token goes only to the API origin the login returned (same scheme, host and port; the path may differ). */
+export function sessionAccepts(baseUrl: string | undefined, session: Session): boolean {
+  return !baseUrl || sameOrigin(baseUrl, session.baseUrl)
 }
 
 /** A client holding exactly one credential. Notices go to stderr: stdout carries the parse result. */
@@ -73,14 +73,18 @@ export async function makeClient(cmd: Command): Promise<SoMark> {
   const sessions = cliSessions()
   const credentials = await gatherCredentials(opts, sessions)
   const { session } = credentials
-  const notice = credentials.blockedBy && session
-    ? sessionBlockedNotice(session, credentials.blockedBy)
-    : requestNotice(sessions.app, credentials)
+  if (credentials.use === 'session' && session && !sessionAccepts(opts.baseUrl, session)) {
+    // --base-url names another host: the token never goes there. This request goes without the session,
+    // and resolveConfig decides its credential (no official key to a host outside SoMark).
+    console.error(sessionBlockedNotice(session, `--base-url ${opts.baseUrl}`))
+    return new SoMark(opts)
+  }
+  const notice = requestNotice(sessions.app, credentials)
   if (notice) console.error(notice)
 
   if (credentials.use !== 'session' || !session) return new SoMark(opts)
   return new SoMark(
-    { baseUrl: configuredBaseUrl(opts) ?? session.baseUrl, timeout: opts.timeout },
+    { baseUrl: opts.baseUrl ?? session.baseUrl, timeout: opts.timeout },
     {
       accessToken: () => sessions.accessToken(session),
       recover: rejected => sessions.recover(session, rejected),

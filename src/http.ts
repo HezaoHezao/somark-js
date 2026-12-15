@@ -21,6 +21,10 @@ export interface HttpClientOptions {
   maxRetries: number
   /** Takes the place of `apiKey`: a request carries one credential, never both. */
   session?: SessionCredential
+  /** Why no request may be sent, when it may not. Ignored with a session. */
+  requestBlocked?: string
+  privateBaseUrl?: string
+  activeMode?: string
 }
 
 type FormFields = Record<string, string | string[] | undefined>
@@ -32,6 +36,9 @@ export class HttpClient {
   private timeoutMs: number
   private maxRetries: number
   private session: SessionCredential | undefined
+  private requestBlocked: string | undefined
+  private privateBaseUrl: string | undefined
+  private activeMode: string | undefined
 
   constructor(opts: HttpClientOptions) {
     this.apiKey = opts.session ? undefined : opts.apiKey
@@ -39,10 +46,29 @@ export class HttpClient {
     this.timeoutMs = opts.timeout * 1000
     this.maxRetries = opts.maxRetries
     this.session = opts.session
+    this.requestBlocked = opts.session ? undefined : opts.requestBlocked
+    this.privateBaseUrl = opts.privateBaseUrl
+    this.activeMode = opts.activeMode
   }
 
   getApiKey(): string | undefined {
     return this.apiKey
+  }
+
+  getBaseUrl(): string {
+    return this.baseUrl
+  }
+
+  getRequestBlocked(): string | undefined {
+    return this.requestBlocked
+  }
+
+  getPrivateBaseUrl(): string | undefined {
+    return this.privateBaseUrl
+  }
+
+  getActiveMode(): string | undefined {
+    return this.activeMode
   }
 
   hasSession(): boolean {
