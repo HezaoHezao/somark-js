@@ -332,7 +332,7 @@ export class Usage implements UsageData {
       remainingPaidPages: (apiData.remaining_paid_pages as number) ?? 0,
       remainingFreePagesToday: (apiData.remaining_free_pages_today as number) ?? 0,
       remainingFreePagesThisMonth: (apiData.remaining_free_pages_this_month as number) ?? 0,
-      dashboardUrl: (apiData.dashboard_url as string) ?? 'https://somark.tech/workbench',
+      dashboardUrl: (apiData.dashboard_url as string) ?? 'https://somark.cn/workbench',
       dailyFreeLimit: (apiData.daily_free_limit as number) ?? null,
       monthlyFreeLimit: (apiData.monthly_free_limit as number) ?? null,
       usage: usageBlock(apiData.usage),

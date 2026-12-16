@@ -225,6 +225,17 @@ describe('CLI with a browser session', () => {
     expect(out[out.length - 1]).toBe('以上是整个账户的余额，不区分项目')
   })
 
+  it('shows the whole dashboard link in the table', async () => {
+    signIn()
+    const link = 'https://sit.somark.cn/workbench/usage'
+    answer = () => json({ code: 0, data: { remaining_paid_pages: 0, remaining_free_pages_today: 499, remaining_free_pages_this_month: 1277, dashboard_url: link } })
+    await run('usage')
+    const table = out.filter((line) => /^[┌│├└]/.test(line))
+    expect(table).toHaveLength(8)
+    expect(table.find((line) => line.startsWith('│ Dashboard'))).toBe(`│ Dashboard                 │ ${link}│`)
+    expect(new Set(table.map((line) => line.length)).size).toBe(1)
+  })
+
   it('uses --api-key instead of the session, without both', async () => {
     signIn()
     await run('--api-key', 'sk-explicit', 'usage', '--format', 'json')

@@ -82,14 +82,20 @@ export function registerUsageCommand(program: Command): void {
           console.log(`Dashboard: ${usage.dashboardUrl}`)
           console.log(accountScopeNote())
         } else {
-          console.log('┌───────────────────────────┬─────────────────────┐')
-          console.log('│ SoMark Usage              │                     │')
-          console.log('├───────────────────────────┼─────────────────────┤')
-          console.log(`│ Paid Pages Remaining      │ ${String(usage.remainingPaidPages.toLocaleString()).padEnd(20)}│`)
-          console.log(`│ Free Pages Today          │ ${String(usage.remainingFreePagesToday.toLocaleString()).padEnd(20)}│`)
-          console.log(`│ Free Pages This Month     │ ${String(usage.remainingFreePagesThisMonth.toLocaleString()).padEnd(20)}│`)
-          console.log(`│ Dashboard                 │ ${String(usage.dashboardUrl).substring(0, 20).padEnd(20)}│`)
-          console.log('└───────────────────────────┴─────────────────────┘')
+          const rows: Array<[string, string]> = [
+            ['Paid Pages Remaining', usage.remainingPaidPages.toLocaleString()],
+            ['Free Pages Today', usage.remainingFreePagesToday.toLocaleString()],
+            ['Free Pages This Month', usage.remainingFreePagesThisMonth.toLocaleString()],
+            ['Dashboard', String(usage.dashboardUrl)],
+          ]
+          // The value column grows with its longest value, so the dashboard link is never cut.
+          const width = Math.max(20, ...rows.map(([, value]) => value.length))
+          const rule = '─'.repeat(width + 1)
+          console.log(`┌───────────────────────────┬${rule}┐`)
+          console.log(`│ SoMark Usage              │ ${''.padEnd(width)}│`)
+          console.log(`├───────────────────────────┼${rule}┤`)
+          for (const [label, value] of rows) console.log(`│ ${label.padEnd(26)}│ ${value.padEnd(width)}│`)
+          console.log(`└───────────────────────────┴${rule}┘`)
           console.log(accountScopeNote())
           if (usage.dailyFreeLimit !== null || usage.monthlyFreeLimit !== null) {
             console.log(`Daily Free Limit: ${usage.dailyFreeLimit?.toLocaleString() ?? '—'}    Monthly Free Limit: ${usage.monthlyFreeLimit?.toLocaleString() ?? '—'}`)

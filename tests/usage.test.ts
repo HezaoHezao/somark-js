@@ -37,7 +37,7 @@ describe('UsageClient', () => {
         remaining_paid_pages: 104410,
         remaining_free_pages_today: 295,
         remaining_free_pages_this_month: 578,
-        dashboard_url: 'https://somark.tech/workbench',
+        dashboard_url: 'https://somark.cn/workbench',
       }
     })
     const resource = new UsageClient(http)
@@ -87,7 +87,7 @@ describe('UsageClient', () => {
         remaining_paid_pages: 104410,
         remaining_free_pages_today: 295,
         remaining_free_pages_this_month: 578,
-        dashboard_url: 'https://somark.tech/workbench',
+        dashboard_url: 'https://somark.cn/workbench',
       }
     })
     const resource = new UsageClient(http)
