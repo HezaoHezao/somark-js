@@ -243,3 +243,22 @@ describe('readiness of the tiers', () => {
   })
 
 })
+
+it.each(['SOMARK_BASE_URL', 'SOMARK_API_BASE_URL'])('respects the saved key origin when %s overrides the address', async name => {
+  const saved = 'https://private.example/api/v1'
+  const other = 'https://other.example/api/v1'
+  const { resolveConfig, hasOfficialCredentials } = await load(`base_url = "${saved}"\napi_key = "local-key"\n`)
+  vi.stubEnv(name, other)
+  expect(resolveConfig()).toMatchObject({ baseUrl: other, apiKey: undefined, apiKeySource: undefined })
+  expect(resolveConfig({ baseUrl: other }).apiKey).toBeUndefined()
+  expect(resolveConfig({ apiKey: 'explicit' }).apiKey).toBe('explicit')
+  expect(resolveConfig({ baseUrl: saved }).apiKey).toBe('local-key')
+  vi.stubEnv(name, 'https://somark.cn/api/v1')
+  expect(resolveConfig().apiKey).toBeUndefined()
+  expect(hasOfficialCredentials()).toBe(false)
+  vi.stubEnv(name, 'https://private.example/api/v2')
+  expect(resolveConfig().apiKey).toBe('local-key')
+  vi.stubEnv(name, other)
+  vi.stubEnv('SOMARK_API_KEY', 'new-key')
+  expect(resolveConfig()).toMatchObject({ apiKey: 'new-key', apiKeySource: 'env' })
+})

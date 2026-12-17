@@ -489,36 +489,26 @@ export function heldEnvNames(): string[] {
   })
 }
 
-/** The configured address and key, field by field as in 0.1.0: the environment over the config file. */
-function configuredPair(file: FileConfig): { url?: string, key?: string, source?: 'env' | 'file' } {
-  const url = envValue('SOMARK_BASE_URL') ?? envValue('SOMARK_API_BASE_URL') ?? blank(file.base_url)
+/** Resolve the destination before deciding whether a configured key belongs to it. */
+function configuredPair(file: FileConfig, explicitUrl?: string): { url?: string, key?: string, source?: 'env' | 'file' } {
+  const fileUrl = blank(file.base_url)
+  const configuredUrl = envValue('SOMARK_BASE_URL') ?? envValue('SOMARK_API_BASE_URL') ?? fileUrl
+  const url = explicitUrl ?? configuredUrl
   const envKey = envValue('SOMARK_API_KEY')
-  if (envKey) return { url, key: envKey, source: 'env' }
-  const fileKey = blank(file.api_key)
-  return { url, key: fileKey, source: fileKey ? 'file' : undefined }
+  const key = envKey ?? blank(file.api_key)
+  const boundUrl = envKey ? configuredUrl : (fileUrl ?? configuredUrl)
+  if (!key || (url && !keyFollows(boundUrl, url))) return { url }
+  return { url, key, source: envKey ? 'env' : 'file' }
 }
 
-/**
- * One address and one key; the address decides the tier. The configured pair works as in 0.1.0. An address given
- * for this call (--base-url, new SoMark({ baseUrl })) takes the configured key unless that key was configured with
- * another address: a key set next to the official API does not follow to a private deployment, nor the reverse.
- */
 function applyPair(resolved: ResolvedSchema, file: FileConfig, explicitApiKey: boolean, explicitBaseUrl: boolean): ResolvedConfig {
   const value = (key: ConfigKey): unknown => resolved[key].value
-  const configured = configuredPair(file)
-  const explicitKey = explicitApiKey ? blank(value('api_key')) : undefined
-  let url: string | undefined
-  let key: string | undefined
-  let keySource: ResolvedConfig['apiKeySource']
-  if (explicitBaseUrl) {
-    url = stripSlashes(String(value('base_url') ?? '').trim())
-    classifyDestination(url) // Not http(s), or an official host over http: an error.
-    key = explicitApiKey ? explicitKey : keyFollows(configured.url, url) ? configured.key : undefined
-  } else {
-    url = configured.url ? stripSlashes(configured.url) : undefined
-    key = explicitApiKey ? explicitKey : configured.key
-  }
-  keySource = key ? (explicitApiKey ? 'explicit' : configured.source) : undefined
+  const explicitUrl = explicitBaseUrl ? stripSlashes(String(value('base_url') ?? '').trim()) : undefined
+  if (explicitUrl !== undefined) classifyDestination(explicitUrl)
+  const configured = configuredPair(file, explicitUrl)
+  const url = configured.url ? stripSlashes(configured.url) : undefined
+  const key = explicitApiKey ? blank(value('api_key')) : configured.key
+  const keySource = explicitApiKey ? 'explicit' : configured.source
   const result = (mode: ActiveMode, base: string, apiKey: string | undefined, requestBlocked?: string): ResolvedConfig => ({
     apiKey,
     baseUrl: base,
