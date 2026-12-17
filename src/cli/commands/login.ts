@@ -17,7 +17,7 @@ import {
   siteForUrl,
   type Site,
 } from '../../auth/sites.js'
-import { classifyDestination, clearConfig, CONFIG_FILE, saveConfig } from '../../config.js'
+import { classifyDestination, CONFIG_FILE, getConfigValue, heldEnvNames, holdEnv, resolveConfig, writePair } from '../../config.js'
 import { examples } from '../help.js'
 import { configuredApiKey, globalOptions } from '../runtime.js'
 import { endSavedSession } from './auth.js'
@@ -50,8 +50,10 @@ export function registerLoginCommand(program: Command): void {
       try {
         const { apiKey } = globalOptions(cmd)
         if (opts.url === undefined) {
-          if (apiKey !== undefined) await importApiKey(apiKey, SITE_API_BASE_URLS[resolveSite(opts.region)])
-          else await browserLogin(resolveSite(opts.region), opts)
+          const site = resolveSite(opts.region)
+          await resetIfSwitching(site)
+          if (apiKey !== undefined) await importApiKey(apiKey, SITE_API_BASE_URLS[site])
+          else await browserLogin(site, opts)
           return
         }
         await loginToUrl(opts.url, apiKey, opts)
@@ -72,30 +74,67 @@ async function loginToUrl(url: string, apiKey: string | undefined, opts: LoginOp
   target = target.replace(/\/+$/, '')
 
   if (kind === 'oxr') {
-    saveConfig({ active_mode: 'oxr' })
-    console.log(chalk.green('✓ Switched active_mode to oxr'))
+    await resetSavedAuth()
+    writePair(target)
+    console.log(chalk.green('✓ Switched to oxr'))
     console.log('active_mode=oxr')
+    warnEnvBaseUrl()
     return
   }
   if (kind === 'official') {
+    const site: Site = isGlobalHost(target) ? 'ai' : 'cn'
+    await resetIfSwitching(site)
     if (apiKey !== undefined) await importApiKey(apiKey, target)
-    else await browserLogin(isGlobalHost(target) ? 'ai' : 'cn', opts)
+    else await browserLogin(site, opts)
     return
   }
 
   const key = await readSecret(apiKey)
-  saveConfig({ private_base_url: target, active_mode: 'private' })
-  let note: string
-  if (key) {
-    saveConfig({ private_api_key: key })
-    note = 'URL + API key'
-  } else {
-    clearConfig('private_api_key')
-    saveConfig({ private_api_key: '' })
-    note = 'URL only（已清除 API key）'
-  }
+  await resetSavedAuth()
+  writePair(target, key || undefined)
+  const note = key ? 'URL + API key' : 'URL only（已清除 API key）'
   console.log(chalk.green(`✓ Private deployment saved (${note}) → ${CONFIG_FILE}`))
   console.log('active_mode=private')
+  warnEnvBaseUrl()
+}
+
+/** Drop the login and freeze the current environment values. The next writePair supplies the new address. */
+async function resetSavedAuth(): Promise<void> {
+  await endSavedSession()
+  holdEnv()
+  writePair(undefined)
+  const names = heldEnvNames()
+  if (names.length === 0) return
+  console.log(tr(
+    `这些环境变量里原来的值已停用，修改或删除后才会重新生效：${names.join(', ')}`,
+    `The previous values of these environment variables are now ignored. Change or unset them to use them again: ${names.join(', ')}`,
+  ))
+}
+
+/** A switch onto another official site, or off the free tier / a private deployment, starts from an empty login. */
+async function resetIfSwitching(targetSite: Site): Promise<void> {
+  let mode = 'api'
+  try {
+    mode = resolveConfig().activeMode
+  } catch {
+    mode = 'api'
+  }
+  const session = await cliSessions().load()
+  const saved = getConfigValue('base_url')
+  const current = session?.site ?? (saved && isOfficialApiUrl(saved) ? siteForUrl(saved) : undefined)
+  if (mode !== 'api' || (current !== undefined && current !== targetSite)) await resetSavedAuth()
+}
+
+/** The address in the environment wins over the config file: what was just written applies once it is gone. */
+function warnEnvBaseUrl(): void {
+  const envUrl = (process.env.SOMARK_BASE_URL || process.env.SOMARK_API_BASE_URL || '').trim()
+  if (!envUrl) return
+  console.log(
+    tr(
+      `环境变量 SOMARK_BASE_URL（${envUrl}）优先于配置文件，去掉它后上面的设置才会生效`,
+      `SOMARK_BASE_URL (${envUrl}) is set in the environment and takes precedence over the config file.`,
+    ),
+  )
 }
 
 /** somark.ai and www.somark.ai are the global site; every other official host authorizes on the China site. */
@@ -176,11 +215,13 @@ async function importApiKey(value: string, baseUrl: string): Promise<void> {
       tr('已撤销本机的应用授权，之后使用 API Key', "Revoked this machine's application authorization. The API key is used from now on."),
     )
   }
-  saveConfig({ api_key: key, base_url: baseUrl.replace(/\/+$/, ''), active_mode: 'auto' })
+  // Delete, then write: the config file keeps one base_url and one api_key.
+  writePair(baseUrl.replace(/\/+$/, ''), key)
   sessions.state.markKey('file', key, nowSeconds())
   console.log(chalk.green(`✓ API key imported to ${CONFIG_FILE}`))
   console.log(`base_url=${baseUrl.replace(/\/+$/, '')}`)
-  console.log('active_mode=auto')
+  console.log('active_mode=api')
+  warnEnvBaseUrl()
 }
 
 async function browserLogin(region: Site, opts: LoginOptions): Promise<void> {
@@ -207,10 +248,9 @@ async function browserLogin(region: Site, opts: LoginOptions): Promise<void> {
   // Dates any API key already here to before this login, so that the login counts as the newer configuration.
   const key = configuredApiKey(sessions)
   const { session, previousRevoked } = await sessions.complete(draft, site)
-  saveConfig({ active_mode: 'auto' })
-  // A local test address stays in the session and never becomes the configured API address.
-  if (isOfficialApiUrl(session.baseUrl)) saveConfig({ base_url: session.baseUrl })
-  else clearConfig('base_url')
+  // Delete, then write: the login replaces the address and key in the config file. A local test address stays
+  // in the session and never becomes the configured API address.
+  writePair(isOfficialApiUrl(session.baseUrl) ? session.baseUrl : undefined)
 
   console.log(chalk.green(`✓ ${tr('已登录', 'Logged in')}`))
   console.log(tr(`站点：${site}`, `Site: ${site}`))
@@ -221,7 +261,8 @@ async function browserLogin(region: Site, opts: LoginOptions): Promise<void> {
       `Project: ${session.projectName} (${session.projectId})`,
     ),
   )
-  if (key) console.log(loginNotice(sessions.app, session, key))
+  // The key in the config file went with the switch; one in the environment stays.
+  if (key?.source === 'env') console.log(loginNotice(sessions.app, session, key))
   if (!previousRevoked) {
     console.log(
       tr(

@@ -21,12 +21,12 @@ somark login                    # authorize in the browser
 somark login --region ai        # choose the site: cn or ai
 somark login --api-key sk-...   # import an API key instead
 somark login --url <private-base> --api-key <key>   # a private deployment
-somark use auto                 # or oxr (free tier), private
+somark use api                  # or oxr (free tier), private
 somark auth status
 somark logout
 ```
 
-`login` opens the browser. After you confirm a project, the CLI stores that session in the system credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service) and never in a file. When a session and an API key are both present, the one configured later is used. `SOMARK_LANG=zh|en` overrides the detected language, which also decides the default site. `use` switches `auto` (official API), `oxr`, or `private`; `login` switches back to `auto`. `auth status` reports whether the active tier is ready.
+`login` opens the browser. After you confirm a project, the CLI stores that session in the system credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service) and never in a file. When a session and an API key are both present, the one configured later is used. `SOMARK_LANG=zh|en` overrides the detected language, which also decides the default site. `use` switches `api` (official API), `oxr`, or `private`. `login` switches back to `api`. `auth status` reports whether the active tier is ready.
 
 The session belongs to the CLI. In code, pass a key: `new SoMark({ apiKey })`.
 

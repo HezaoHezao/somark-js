@@ -1,3 +1,4 @@
+import * as crypto from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
@@ -5,19 +6,25 @@ import { FileTooLargeError, InvalidParamError, UnsupportedFileError } from './er
 
 /** The China site (default). The global site is OFFICIAL_REGION_BASE_URLS.ai. */
 export const DEFAULT_BASE_URL = 'https://somark.cn/api/v1'
-export const OXR_DEFAULT_BASE_URL = 'https://free-oxr.somark.cn/api/v1'
+/** The free tier (OXR) of each site. */
+export const OXR_BASE_URLS = {
+  cn: 'https://free-oxr.somark.cn/api/v1',
+  ai: 'https://free-oxr.somark.ai/api/v1',
+} as const
+export const OXR_DEFAULT_BASE_URL = OXR_BASE_URLS.cn
 export const OFFICIAL_REGION_BASE_URLS = {
   cn: 'https://somark.cn/api/v1',
   ai: 'https://somark.ai/api/v1',
 } as const
 export const DEFAULT_TIMEOUT = 60 // seconds
 export const DEFAULT_MAX_RETRIES = 2
-export const VALID_ACTIVE_MODES = ['auto', 'oxr', 'private'] as const
+/** The tiers. The address decides which one is in use: there is no setting for it. */
+export const VALID_ACTIVE_MODES = ['api', 'oxr', 'private'] as const
 export type ActiveMode = typeof VALID_ACTIVE_MODES[number]
 /** Free-tier (OXR) hard limits. A client-side guard: files are refused, never truncated. */
 export const OXR_MAX_FILE_BYTES = 10 * 1024 * 1024
 export const OXR_MAX_PAGES = 20
-/** The 8 formats of the free tier. Office and the other formats only on auto and private. */
+/** The 8 formats of the free tier. Office and the other formats only on api and private. */
 export const OXR_ALLOWED_SUFFIXES = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff', '.webp'])
 export const CONFIG_FILE = path.join(os.homedir(), '.somark', 'config.toml')
 export const VALID_CONFIG_KEYS = [
@@ -25,10 +32,9 @@ export const VALID_CONFIG_KEYS = [
   'base_url',
   'timeout',
   'max_retries',
-  'private_base_url',
-  'private_api_key',
-  'active_mode',
 ] as const
+/** Tier fields written by earlier development builds. Only base_url and api_key remain; switching and logout remove these. */
+export const LEGACY_TIER_KEYS = ['active_mode', 'private_base_url', 'private_api_key'] as const
 
 export type ConfigKey = typeof VALID_CONFIG_KEYS[number]
 type ConfigSource = 'explicit' | 'env' | 'file' | 'default'
@@ -118,11 +124,6 @@ function parseOptionalString(value: unknown): string | undefined {
   return value === undefined || value === null ? undefined : String(value)
 }
 
-function parseActiveMode(value: unknown): string | undefined {
-  const text = parseOptionalString(value)
-  return text === 'api' ? 'auto' : text
-}
-
 function parseString(value: unknown): string {
   return String(value)
 }
@@ -142,13 +143,6 @@ function validateAny(_key: string, _value: unknown): void {
 function validateBaseUrl(key: string, value: unknown): void {
   if (value !== undefined && value !== null && !/^https?:\/\//i.test(String(value))) {
     throw new Error(`Invalid ${key} "${value}". Must start with http:// or https://`)
-  }
-}
-
-function validateActiveMode(key: string, value: unknown): void {
-  if (value === undefined || value === null || value === '') return
-  if (!(VALID_ACTIVE_MODES as readonly string[]).includes(String(value))) {
-    throw new Error(`Invalid ${key} "${value}". Must be one of: ${VALID_ACTIVE_MODES.join(', ')}`)
   }
 }
 
@@ -208,37 +202,6 @@ const CONFIG_SCHEMA = [
     mask: maskIdentity,
     format: formatValue,
     showWhenUnset: true,
-  },
-  {
-    key: 'private_base_url',
-    envVar: 'SOMARK_PRIVATE_BASE_URL',
-    defaultValue: undefined,
-    parse: parseOptionalString,
-    validate: validateBaseUrl,
-    mask: maskIdentity,
-    format: formatValue,
-    showWhenUnset: false,
-  },
-  {
-    key: 'private_api_key',
-    envVar: 'SOMARK_PRIVATE_API_KEY',
-    defaultValue: undefined,
-    parse: parseOptionalString,
-    validate: validateAny,
-    mask: maskApiKey,
-    format: formatValue,
-    showWhenUnset: false,
-  },
-  {
-    // File only. The tier changes through `somark use`, not an environment variable.
-    key: 'active_mode',
-    envVar: '',
-    defaultValue: undefined,
-    parse: parseActiveMode,
-    validate: validateActiveMode,
-    mask: maskIdentity,
-    format: formatValue,
-    showWhenUnset: false,
   },
 ] satisfies readonly ConfigSchemaEntry[]
 
@@ -312,10 +275,12 @@ export interface ResolvedConfig {
   baseUrl: string
   timeout: number
   maxRetries: number
+  /** Decided by the address: none or official is auto, the free tier's is oxr, any other is private. */
   activeMode: ActiveMode
   /** Why no request may be sent, when it may not. */
   requestBlocked: string | undefined
-  privateBaseUrl: string | undefined
+  /** Where apiKey comes from. */
+  apiKeySource: 'explicit' | 'env' | 'file' | undefined
 }
 
 export interface ResolveConfigOptions {
@@ -341,10 +306,6 @@ function resolveSchemaEntry(
   if (entry.optionKey && opts[entry.optionKey] !== undefined) {
     rawValue = opts[entry.optionKey]
     source = 'explicit'
-  } else if (entry.key === 'private_api_key' && Object.hasOwn(file, 'private_api_key')) {
-    // A stored empty string means the user cleared the key; the environment must not restore it.
-    rawValue = file.private_api_key
-    source = 'file'
   } else if (entry.envVar && process.env[entry.envVar]) {
     rawValue = process.env[entry.envVar]
     source = 'env'
@@ -400,17 +361,16 @@ const OFFICIAL_API_HOSTS = new Set([
 ])
 
 export function isOxrEndpoint(url: string | undefined): boolean {
-  return stripSlashes(url ?? '') === stripSlashes(OXR_DEFAULT_BASE_URL)
+  return (Object.values(OXR_BASE_URLS) as string[]).includes(stripSlashes(String(url ?? '').trim()))
+}
+
+export function oxrBaseUrl(site: string | undefined): string {
+  return site === 'ai' ? OXR_BASE_URLS.ai : OXR_BASE_URLS.cn
 }
 
 export function isOfficialApiHost(url: string | undefined): boolean {
   const text = String(url ?? '').trim()
   return text.startsWith('https://') && OFFICIAL_API_HOSTS.has(hostOf(text))
-}
-
-function plaintextOfficial(url: string | undefined): boolean {
-  const text = String(url ?? '').trim()
-  return Boolean(text) && OFFICIAL_API_HOSTS.has(hostOf(text)) && !text.startsWith('https://')
 }
 
 export type Destination = 'official' | 'oxr' | 'private'
@@ -438,150 +398,166 @@ function kindOrUndefined(url: string): Destination | undefined {
 }
 
 /** Going without a key is valid only for the free tier or a host outside SoMark. */
-export function allowsMissingApiKey(baseUrl: string | undefined, _privateBaseUrl?: string): boolean {
+export function allowsMissingApiKey(baseUrl: string | undefined): boolean {
   const base = (baseUrl ?? '').trim()
   if (!base) return false
   if (isOxrEndpoint(base)) return true
   return !isOfficialApiHost(base)
 }
 
-export const AUTO_LOGIN_HINT = 'active_mode=auto requires an API key and official base_url. Run: somark login'
+export const AUTO_LOGIN_HINT = 'The official SoMark API needs a login or an API key. Run: somark login'
 export const OFFICIAL_HTTPS_HINT = 'official host must use https://'
-export const PRIVATE_URL_HINT = 'active_mode=private requires private_base_url. Run: somark login --url <private-base>'
 
-function sameUrl(left: string | undefined, right: string | undefined): boolean {
-  return stripSlashes(left ?? '') === stripSlashes(right ?? '')
+function originOf(url: string): string | undefined {
+  try {
+    return new URL(url).origin
+  } catch {
+    return undefined
+  }
 }
 
-/** The tier picks the destination. A key never changes the host by itself. */
-function applyActiveMode(
-  resolved: ResolvedSchema,
-  file: FileConfig,
-  explicitApiKey: boolean,
-  explicitBaseUrl: boolean,
-): ResolvedConfig {
-  const value = (key: ConfigKey): unknown => resolved[key].value
-  const source = (key: ConfigKey): ConfigSource => resolved[key].source
-  const fileMode = source('active_mode') === 'file' ? (value('active_mode') as string | undefined) : undefined
-  const fileBase = blank(file.base_url)
-  let baseUrl = value('base_url') as string | undefined
-  let baseSource = source('base_url')
-  if (fileBase && !explicitBaseUrl && baseSource === 'env') {
-    baseUrl = fileBase
-    baseSource = 'file'
+/**
+ * Whether the configured key may go with an address given for this call. A key configured without an address goes,
+ * as in 0.1.0. One configured with an address goes only to the same place: the same origin, or both official.
+ */
+function keyFollows(configured: string | undefined, target: string): boolean {
+  if (!configured) return true
+  if (kindOrUndefined(configured) === 'official' && kindOrUndefined(target) === 'official') return true
+  const origin = originOf(configured)
+  return origin !== undefined && origin === originOf(target)
+}
+
+/** Values recorded at a tier or site switch. Unchanged values are not configuration until the user edits them. */
+export const ENV_HOLD_NAMES = ['SOMARK_API_KEY', 'SOMARK_BASE_URL', 'SOMARK_API_BASE_URL'] as const
+
+function holdPath(): string {
+  return path.join(path.dirname(CONFIG_FILE), 'env-hold.json')
+}
+
+function readHold(): Record<string, string> {
+  try {
+    const data = JSON.parse(fs.readFileSync(holdPath(), 'utf-8')) as unknown
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return {}
+    return Object.fromEntries(Object.entries(data).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+  } catch {
+    return {}
   }
-  const chosenKey = explicitApiKey ? blank(value('api_key')) : undefined
-  const privateUrl = blank(value('private_base_url'))
-  const privateKey = blank(value('private_api_key'))
-  const result = (mode: string, base: string, apiKey: string | undefined, requestBlocked?: string): ResolvedConfig => ({
+}
+
+function writeHold(data: Record<string, string>): void {
+  const file = holdPath()
+  if (Object.keys(data).length === 0) {
+    fs.rmSync(file, { force: true })
+    return
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, JSON.stringify(data), { encoding: 'utf-8', mode: 0o600 })
+}
+
+function digest(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf-8').digest('hex')
+}
+
+/** Ignore the current values of these environment variables until the user changes them. */
+export function holdEnv(names: readonly string[] = ENV_HOLD_NAMES): void {
+  const current = readHold()
+  for (const name of names) {
+    const raw = process.env[name] ?? ''
+    if (raw.trim()) current[name] = digest(raw)
+    else delete current[name]
+  }
+  writeHold(current)
+}
+
+/** The environment variable, or undefined when a tier/site switch froze this exact value. Unsetting it lifts the freeze. */
+export function envValue(name: string): string | undefined {
+  const raw = process.env[name] ?? ''
+  const text = raw.trim()
+  const held = readHold()
+  const known = held[name]
+  if (known === undefined) return text || undefined
+  if (text && known === digest(raw)) return undefined
+  delete held[name]
+  writeHold(held)
+  return text || undefined
+}
+
+export function heldEnvNames(): string[] {
+  return ENV_HOLD_NAMES.filter(name => {
+    const raw = process.env[name] ?? ''
+    return raw.trim() !== '' && envValue(name) === undefined
+  })
+}
+
+/** The configured address and key, field by field as in 0.1.0: the environment over the config file. */
+function configuredPair(file: FileConfig): { url?: string, key?: string, source?: 'env' | 'file' } {
+  const url = envValue('SOMARK_BASE_URL') ?? envValue('SOMARK_API_BASE_URL') ?? blank(file.base_url)
+  const envKey = envValue('SOMARK_API_KEY')
+  if (envKey) return { url, key: envKey, source: 'env' }
+  const fileKey = blank(file.api_key)
+  return { url, key: fileKey, source: fileKey ? 'file' : undefined }
+}
+
+/**
+ * One address and one key; the address decides the tier. The configured pair works as in 0.1.0. An address given
+ * for this call (--base-url, new SoMark({ baseUrl })) takes the configured key unless that key was configured with
+ * another address: a key set next to the official API does not follow to a private deployment, nor the reverse.
+ */
+function applyPair(resolved: ResolvedSchema, file: FileConfig, explicitApiKey: boolean, explicitBaseUrl: boolean): ResolvedConfig {
+  const value = (key: ConfigKey): unknown => resolved[key].value
+  const configured = configuredPair(file)
+  const explicitKey = explicitApiKey ? blank(value('api_key')) : undefined
+  let url: string | undefined
+  let key: string | undefined
+  let keySource: ResolvedConfig['apiKeySource']
+  if (explicitBaseUrl) {
+    url = stripSlashes(String(value('base_url') ?? '').trim())
+    classifyDestination(url) // Not http(s), or an official host over http: an error.
+    key = explicitApiKey ? explicitKey : keyFollows(configured.url, url) ? configured.key : undefined
+  } else {
+    url = configured.url ? stripSlashes(configured.url) : undefined
+    key = explicitApiKey ? explicitKey : configured.key
+  }
+  keySource = key ? (explicitApiKey ? 'explicit' : configured.source) : undefined
+  const result = (mode: ActiveMode, base: string, apiKey: string | undefined, requestBlocked?: string): ResolvedConfig => ({
     apiKey,
     baseUrl: base,
     timeout: value('timeout') as number,
     maxRetries: value('max_retries') as number,
-    activeMode: mode as ActiveMode,
+    activeMode: mode,
     requestBlocked,
-    privateBaseUrl: value('private_base_url') as string | undefined,
+    apiKeySource: apiKey ? keySource : undefined,
   })
 
-  if (explicitBaseUrl) {
-    const url = String(baseUrl ?? '')
-    const kind = classifyDestination(url)
-    const mode = fileMode || (kind === 'private' ? 'private' : 'auto')
-    const target = stripSlashes(url)
-    if (kind === 'oxr') return result(mode, OXR_DEFAULT_BASE_URL, undefined)
-    if (kind === 'official') {
-      if (explicitApiKey) return result(mode, target, chosenKey)
-      let savedKey = blank(file.api_key)
-      if (savedKey === undefined && source('api_key') === 'env') savedKey = blank(value('api_key'))
-      const savedOfficial = fileBase && kindOrUndefined(fileBase) === 'official' ? fileBase : undefined
-      if (savedOfficial && sameUrl(savedOfficial, url) && savedKey) return result(mode, target, savedKey)
-      return result(mode, target, undefined, AUTO_LOGIN_HINT)
-    }
-    if (explicitApiKey) return result(mode, target, chosenKey)
-    if (privateUrl && sameUrl(privateUrl, url)) return result(mode, target, privateKey)
-    return result(mode, target, undefined)
-  }
-
-  if (fileMode === 'oxr') return result('oxr', OXR_DEFAULT_BASE_URL, undefined)
-
-  const legacyPrivate = fileMode === undefined && Boolean(fileBase) && kindOrUndefined(fileBase!) === 'private'
-  if (fileMode === 'private' || legacyPrivate) {
-    if (legacyPrivate && !privateUrl) {
-      return result('private', stripSlashes(fileBase!), explicitApiKey ? chosenKey : privateKey)
-    }
-    if (!privateUrl) return result('private', '', undefined, PRIVATE_URL_HINT)
-    if (plaintextOfficial(privateUrl)) return result('private', '', undefined, OFFICIAL_HTTPS_HINT)
-    return result('private', privateUrl, explicitApiKey ? chosenKey : privateKey)
-  }
-
-  let baseValue = baseSource === 'file' || baseSource === 'env' ? blank(baseUrl) : undefined
-  const apiKeySource = source('api_key')
-  const key = explicitApiKey
-    ? chosenKey
-    : (apiKeySource === 'file' || apiKeySource === 'env' || apiKeySource === 'explicit' ? blank(value('api_key')) : undefined)
-  if (!baseValue && key) baseValue = DEFAULT_BASE_URL
-  if (baseValue && key && kindOrUndefined(baseValue) === 'official') return result('auto', stripSlashes(baseValue), key)
-  if (fileMode === undefined && baseSource === 'env' && baseValue && key && kindOrUndefined(baseValue) === 'private') {
-    return result('auto', stripSlashes(baseValue), key)
-  }
-  return result('auto', '', undefined, plaintextOfficial(baseValue) ? OFFICIAL_HTTPS_HINT : AUTO_LOGIN_HINT)
+  const kind = url ? kindOrUndefined(url) : 'official'
+  if (kind === 'oxr') return result('oxr', url!, undefined)
+  if (kind === 'private') return result('private', url!, key)
+  // A configured official address over http: nothing is sent, and no key.
+  if (kind === undefined) return result('api', '', undefined, OFFICIAL_HTTPS_HINT)
+  if (key) return result('api', url ?? DEFAULT_BASE_URL, key)
+  // No key: only the login can be used. It brings its own address unless this call gave one.
+  return result('api', explicitBaseUrl ? url! : '', undefined, AUTO_LOGIN_HINT)
 }
 
 export function resolveConfig(opts: ResolveConfigOptions = {}): ResolvedConfig {
   const file = loadTomlConfig()
-  return applyActiveMode(resolveSchema(opts, file), file, opts.apiKey !== undefined, opts.baseUrl !== undefined)
+  return applyPair(resolveSchema(opts, file), file, opts.apiKey !== undefined, opts.baseUrl !== undefined)
 }
 
-export function hasOfficialApiKey(): boolean {
-  if (process.env.SOMARK_API_KEY) return true
-  return Boolean(loadTomlConfig().api_key)
-}
-
-/**
- * The official tier can use an API key: one is set, and the saved host is official or unset (the default
- * official one). A browser login is not an API key: the CLI checks the saved session separately.
- */
+/** The configured pair is the official API's, and it has a key. */
 export function hasOfficialCredentials(): boolean {
-  const file = loadTomlConfig()
-  const base = blank(file.base_url)
-  if (base && kindOrUndefined(base) !== 'official') return false
-  if (blank(file.api_key)) return true
-  return Boolean(blank(process.env.SOMARK_API_KEY))
+  const { url, key } = configuredPair(loadTomlConfig())
+  return Boolean(key) && (!url || kindOrUndefined(url) === 'official')
 }
 
-/** Ready when a private address is set. An official host still needs a key. */
-export function hasPrivateCredentials(): boolean {
-  const file = loadTomlConfig()
-  const url = blank(process.env.SOMARK_PRIVATE_BASE_URL || file.private_base_url)
-  if (!url) return false
-  if (isOfficialApiHost(url)) {
-    if (Object.hasOwn(file, 'private_api_key')) return Boolean(blank(file.private_api_key))
-    return Boolean(blank(process.env.SOMARK_PRIVATE_API_KEY))
-  }
-  return true
-}
-
-export interface ModeReadiness {
-  activeMode: ActiveMode
-  auto: { ready: boolean, baseUrl: string }
-  oxr: { ready: boolean, baseUrl: string }
-  private: { ready: boolean, baseUrl: string | undefined }
-}
-
-export function getModeReadiness(): ModeReadiness {
-  const cfg = resolveConfig()
-  const file = loadTomlConfig()
-  let apiBase = blank(file.base_url) ?? ''
-  if (apiBase && isOxrEndpoint(apiBase)) apiBase = ''
-  return {
-    activeMode: cfg.activeMode,
-    auto: { ready: hasOfficialCredentials(), baseUrl: apiBase || '(not set)' },
-    oxr: { ready: true, baseUrl: OXR_DEFAULT_BASE_URL },
-    private: {
-      ready: hasPrivateCredentials(),
-      baseUrl: file.private_base_url === undefined ? undefined : String(file.private_base_url),
-    },
-  }
+/** Replace the address and the key: both go from the config file first, then the new ones are written. */
+export function writePair(baseUrl: string | undefined, apiKey?: string): void {
+  const changes: Record<string, string | undefined> = { api_key: undefined, base_url: undefined }
+  for (const key of LEGACY_TIER_KEYS) changes[key] = undefined
+  if (baseUrl) changes.base_url = baseUrl
+  if (apiKey) changes.api_key = apiKey
+  if (!fs.existsSync(CONFIG_FILE) && !baseUrl && !apiKey) return
+  updateConfigFile(changes)
 }
 
 export function saveConfig(values: Record<string, string>): void {
@@ -597,7 +573,7 @@ export function saveConfig(values: Record<string, string>): void {
 }
 
 /** Remove values from the config file. */
-export function clearConfig(...keys: ConfigKey[]): void {
+export function clearConfig(...keys: Array<ConfigKey | typeof LEGACY_TIER_KEYS[number]>): void {
   if (!fs.existsSync(CONFIG_FILE)) return
   updateConfigFile(Object.fromEntries(keys.map(key => [key, undefined])))
 }

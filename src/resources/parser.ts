@@ -52,9 +52,9 @@ export function requireParserCredentials(http: HttpClient): void {
   if (blocked) throw new AuthenticationError(blocked)
   if (http.getApiKey()) return
   const base = http.getBaseUrl()
-  if (allowsMissingApiKey(base, http.getPrivateBaseUrl())) return
+  if (allowsMissingApiKey(base)) return
   if (!base.trim()) {
-    throw new AuthenticationError('active_mode=private requires private_base_url. Run: somark login --url <private-base>')
+    throw new AuthenticationError('No SoMark API address. Run: somark login')
   }
   throw new AuthenticationError('api_key is required for parser operations.')
 }

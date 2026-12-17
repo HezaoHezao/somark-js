@@ -259,13 +259,13 @@ function usageBlock(raw: unknown): UsageBlock | null {
       startDate: (range.start_date as string) ?? null,
       endDate: (range.end_date as string) ?? null,
     },
-    totalPages: Number(block.total_pages) || 0,
+    totalPages: Number(block.consumed_total_pages ?? block.total_pages) || 0,
     projects: projects
       .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
       .map(item => ({
         projectId: item.project_id === null || item.project_id === undefined ? null : String(item.project_id),
         projectName: String(item.project_name ?? ''),
-        totalPages: Number(item.total_pages) || 0,
+        totalPages: Number(item.consumed_pages ?? item.total_pages) || 0,
       })),
   }
 }

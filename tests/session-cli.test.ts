@@ -117,12 +117,12 @@ describe('CLI with a browser session', () => {
     const file = path.join(somarkDir(), 'config.toml')
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : ''
   }
-  /** As after `somark login`: the session in the credential store, and the auto tier in config.toml. */
+  /** As after `somark login`: the session in the credential store, and its official address in config.toml. */
   const signIn = (value = session()): void => {
     mocks.entries.set(ENTRY, dumpSession(value))
     fs.mkdirSync(somarkDir(), { recursive: true })
     fs.writeFileSync(path.join(somarkDir(), 'somark-js.json'), JSON.stringify({ sessions: { 'somark-cli-js': 'cn' } }))
-    fs.writeFileSync(path.join(somarkDir(), 'config.toml'), 'active_mode = "auto"\n')
+    fs.writeFileSync(path.join(somarkDir(), 'config.toml'), 'base_url = "https://somark.cn/api/v1"\n')
   }
   const answerLogin = (): void => {
     answer = url => {
@@ -173,10 +173,10 @@ describe('CLI with a browser session', () => {
     expect(mocks.entries.get(ENTRY)).toContain('access-9')
     const everything = [...out, ...err, ...fs.readdirSync(somarkDir()).map(name => fs.readFileSync(path.join(somarkDir(), name), 'utf-8'))].join('\n')
     for (const secret of ['access-9', 'refresh-9', 'secret-device-code']) expect(everything).not.toContain(secret)
-    expect(config()).toBe('active_mode = "auto"\nbase_url = "https://somark.cn/api/v1"\n')
+    expect(config()).toBe('base_url = "https://somark.cn/api/v1"\n')
 
     await run('auth', 'status')
-    expect(out).toContain('Ready (auto)')
+    expect(out).toContain('Ready (api)')
     expect(process.exitCode).toBe(0)
   })
 
@@ -203,7 +203,7 @@ describe('CLI with a browser session', () => {
   it('imports an API key without the browser', async () => {
     await run('login', '--region', 'ai', '--api-key', 'sk-imported')
     expect(requests).toHaveLength(0)
-    expect(config()).toBe('api_key = "sk-imported"\nbase_url = "https://somark.ai/api/v1"\nactive_mode = "auto"\n')
+    expect(config()).toBe('api_key = "sk-imported"\nbase_url = "https://somark.ai/api/v1"\n')
     await expect(run('login', '--region', 'ai', '--api-key', 'nope')).rejects.toThrow('exit 1')
   })
 
@@ -257,17 +257,22 @@ describe('CLI with a browser session', () => {
     apiKey: (requests[index].body as FormData).get('api_key'),
   })
 
-  it('never sends the session to an explicit address on another host, nor the official key', async () => {
+  it('never sends the session to an explicit address on another host; a key set without an address goes, as in 0.1.0', async () => {
     signIn(session({ configuredAt: now() + 1000 }))
     vi.stubEnv('SOMARK_API_KEY', 'sk-older-key-0000')
     answer = parsed
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    // config.toml holds the login's official address, so SOMARK_API_KEY here is a key of the official API.
     await run('--base-url', 'https://private.example/api/v1', 'parse', pdf())
     expect(sent(0)).toEqual({ url: 'https://private.example/api/v1/parse/sync', bearer: undefined, apiKey: null })
     expect(err.join('\n')).toContain('https://somark.cn/api/v1')
 
+    fs.writeFileSync(path.join(somarkDir(), 'config.toml'), '')
+    await run('--base-url', 'https://private.example/api/v1', 'parse', pdf())
+    expect(sent(1)).toEqual({ url: 'https://private.example/api/v1/parse/sync', bearer: undefined, apiKey: 'sk-older-key-0000' })
+
     await run('--api-key', 'sk-private', '--base-url', 'https://private.example/api/v1', 'parse', pdf())
-    expect(sent(1)).toEqual({ url: 'https://private.example/api/v1/parse/sync', bearer: undefined, apiKey: 'sk-private' })
+    expect(sent(2)).toEqual({ url: 'https://private.example/api/v1/parse/sync', bearer: undefined, apiKey: 'sk-private' })
   })
 
   it('keeps the session for an explicit address on its own origin', async () => {
@@ -278,22 +283,13 @@ describe('CLI with a browser session', () => {
     expect(sent(0)).toEqual({ url: 'https://somark.cn/api/v2/parse/sync', bearer: 'Bearer access-1', apiKey: null })
   })
 
-  it('sends the session to its own address, whatever the environment says', async () => {
+  it('treats a private address in the environment as a private deployment, without the session', async () => {
     signIn()
     vi.stubEnv('SOMARK_BASE_URL', 'https://private.example/api/v1')
     answer = parsed
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     await run('parse', pdf())
-    expect(sent(0)).toEqual({ url: 'https://somark.cn/api/v1/parse/sync', bearer: 'Bearer access-1', apiKey: null })
-  })
-
-  it('sends the session to its own address on the auto tier, whatever the file says', async () => {
-    signIn()
-    await run('config', 'set', 'base_url', 'https://private.example/api/v1')
-    answer = parsed
-    vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
-    await run('parse', pdf())
-    expect(sent(0)).toEqual({ url: 'https://somark.cn/api/v1/parse/sync', bearer: 'Bearer access-1', apiKey: null })
+    expect(sent(0)).toEqual({ url: 'https://private.example/api/v1/parse/sync', bearer: undefined, apiKey: null })
   })
 
   it('treats a private address in a config without a tier as a private deployment, without the session', async () => {
@@ -319,7 +315,7 @@ describe('CLI with a browser session', () => {
     await run('logout')
     expect(requests.map(request => request.url)).toEqual(['https://somark.cn/api/v2/integration_auth/revoke'])
     expect(mocks.entries.size).toBe(0)
-    expect(config()).toBe('active_mode = "auto"\n')
+    expect(config().trim()).toBe('')
     await run('auth', 'status')
     expect(out).toContain('Not ready for current mode')
     expect(process.exitCode).toBe(1)

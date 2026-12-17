@@ -211,7 +211,7 @@ describe('the SDK on each tier', () => {
   })
 
   it('sends the free tier no credential, after checking its limits', async () => {
-    writeConfig('active_mode = "oxr"\napi_key = "sk-official"\n')
+    writeConfig(`base_url = "${OXR}"\napi_key = "sk-official"\n`)
     vi.stubEnv('SOMARK_API_KEY', 'sk-env')
     const { SoMark } = await import('../src/client')
     const client = new SoMark()
@@ -223,23 +223,30 @@ describe('the SDK on each tier', () => {
     await expect(client.usage.get()).rejects.toThrow('An API key or application authorization is required for usage queries.')
   })
 
-  it('sends a private deployment its own key, or none, and never the official key', async () => {
-    vi.stubEnv('SOMARK_API_KEY', 'sk-official')
-    writeConfig(`active_mode = "private"\nprivate_base_url = "${PRIVATE}"\nprivate_api_key = "local-key"\n`)
+  it('sends a private deployment the key configured with it, or none', async () => {
+    writeConfig(`base_url = "${PRIVATE}"\napi_key = "local-key"\n`)
     const { SoMark } = await import('../src/client')
     await new SoMark().parser.parse({ file: file('a.docx', 'PK') })
     expect(requests[0].url).toBe(`${PRIVATE}/parse/sync`)
     expect(apiKeyOf(0)).toBe('local-key')
 
-    writeConfig(`active_mode = "private"\nprivate_base_url = "${PRIVATE}"\nprivate_api_key = ""\n`)
+    writeConfig(`base_url = "${PRIVATE}"\n`)
     await new SoMark().parser.parse({ file: file('a.pdf') })
     expect(apiKeyOf(1)).toBeNull()
   })
 
-  it('blocks a private tier without an address before any request', async () => {
+  it('sends SOMARK_API_KEY to a private address given in code, as in 0.1.0', async () => {
+    vi.stubEnv('SOMARK_API_KEY', 'local-key')
+    const { SoMark } = await import('../src/client')
+    await new SoMark({ baseUrl: PRIVATE }).usage.get()
+    expect(requests[0].url).toBe(`${PRIVATE}/usage`)
+    expect(apiKeyOf(0)).toBe('local-key')
+  })
+
+  it('ignores the fields of the old tier config and sends nothing', async () => {
     writeConfig('active_mode = "private"\nprivate_api_key = "local-key"\n')
     const { SoMark } = await import('../src/client')
-    await expect(new SoMark().parser.parse({ file: file('a.pdf') })).rejects.toThrow('private_base_url')
+    await expect(new SoMark().parser.parse({ file: file('a.pdf') })).rejects.toThrow('somark login')
     expect(requests).toEqual([])
   })
 })
@@ -248,7 +255,7 @@ describe('somark login --url', () => {
   it('saves a private deployment and parses there', async () => {
     await run('login', '--url', `${PRIVATE}/`, '--api-key', 'local-key')
     expect(out).toContain('active_mode=private')
-    expect(readConfig()).toContain(`private_base_url = "${PRIVATE}"`)
+    expect(readConfig()).toBe(`api_key = "local-key"\nbase_url = "${PRIVATE}"\n`)
     await run('parse', file('a.pdf'))
     expect(requests[0].url).toBe(`${PRIVATE}/parse/sync`)
     expect(apiKeyOf(0)).toBe('local-key')
@@ -256,10 +263,9 @@ describe('somark login --url', () => {
   })
 
   it('drops the old key when a new address comes without one', async () => {
-    writeConfig(`active_mode = "private"\nprivate_base_url = "https://old.example/api/v1"\nprivate_api_key = "sk-old"\n`)
+    writeConfig('base_url = "https://old.example/api/v1"\napi_key = "sk-old"\n')
     await run('login', '--url', 'https://new-host.example/api/v1', '--api-key', '')
-    vi.stubEnv('SOMARK_PRIVATE_API_KEY', 'sk-old')
-    vi.stubEnv('SOMARK_API_KEY', 'sk-official')
+    expect(readConfig()).toBe('base_url = "https://new-host.example/api/v1"\n')
     const { resolveConfig } = await import('../src/config')
     expect(resolveConfig()).toMatchObject({ activeMode: 'private', baseUrl: 'https://new-host.example/api/v1', apiKey: undefined })
     expect(await status()).toMatchObject({ logged_in: true, method: 'private', credential: 'private' })
@@ -268,7 +274,7 @@ describe('somark login --url', () => {
   it('switches to the free tier without a key', async () => {
     await run('login', '--url', OXR)
     expect(out).toContain('active_mode=oxr')
-    expect(readConfig()).toBe('active_mode = "oxr"\n')
+    expect(readConfig()).toBe(`base_url = "${OXR}"\n`)
   })
 
   it('rejects an address that is not http', async () => {
@@ -278,47 +284,66 @@ describe('somark login --url', () => {
   })
 
   it('imports a key for an official address, and switches back to auto', async () => {
-    writeConfig('active_mode = "oxr"\n')
+    writeConfig(`base_url = "${OXR}"\nactive_mode = "oxr"\n`)
     await run('login', '--url', 'https://somark.ai/api/v1', '--api-key', 'sk-imported')
-    expect(readConfig()).toBe('active_mode = "auto"\napi_key = "sk-imported"\nbase_url = "https://somark.ai/api/v1"\n')
-    expect(out).toContain('active_mode=auto')
+    expect(readConfig()).toBe('api_key = "sk-imported"\nbase_url = "https://somark.ai/api/v1"\n')
+    expect(out).toContain('active_mode=api')
   })
 })
 
 describe('somark use', () => {
-  it('lists the tiers, and takes api for auto', async () => {
-    writeConfig('active_mode = "auto"\napi_key = "sk-official"\nbase_url = "https://somark.cn/api/v1"\n')
+  it('shows the tier, and takes api for auto', async () => {
+    writeConfig('api_key = "sk-official"\nbase_url = "https://somark.cn/api/v1"\n')
     await run('use')
-    expect(out).toEqual([
-      'active_mode = auto',
-      'auto     ready=True  base_url=https://somark.cn/api/v1',
-      `oxr      ready=True  base_url=${OXR}`,
-      'private  ready=False  base_url=(not set)',
-    ])
+    expect(out).toEqual(['active_mode=api', 'base_url=https://somark.cn/api/v1'])
     await run('use', 'api')
-    expect(readConfig()).toContain('active_mode = "auto"')
+    expect(out.join('\n')).toContain('Already using api')
+    expect(readConfig()).toContain('api_key = "sk-official"')
+  })
+
+  it('replaces the pair, so the file keeps one base_url and one api_key', async () => {
+    writeConfig('api_key = "sk-official"\nbase_url = "https://somark.ai/api/v1"\nactive_mode = "auto"\nprivate_base_url = "https://old.example/api/v1"\n')
+    await run('use', 'oxr')
+    // Delete, then write: the official address and key go together, and the free tier follows the site (.ai).
+    expect(readConfig()).toBe('base_url = "https://free-oxr.somark.ai/api/v1"\n')
+    await expect(run('use', 'api')).rejects.toThrow('exit 1')
+    expect(err.pop()).toContain('somark login')
+    vi.stubEnv('SOMARK_API_KEY', 'sk-env')
+    await run('use', 'api')
+    expect(readConfig().trim()).toBe('')
+  })
+
+  it('ignores the environment address frozen by the switch', async () => {
+    vi.stubEnv('SOMARK_BASE_URL', PRIVATE)
+    await run('use', 'oxr')
+    expect(out.join('\n') + err.join('\n')).toContain('SOMARK_BASE_URL')
+    expect(readConfig()).toContain(`base_url = "${OXR}"`)
+    const { resolveConfig } = await import('../src/config')
+    expect(resolveConfig()).toMatchObject({ activeMode: 'oxr', baseUrl: OXR })
   })
 
   it('refuses unknown and unready tiers', async () => {
     await expect(run('use', 'prod')).rejects.toThrow('exit 1')
-    expect(err.pop()).toContain('auto | oxr | private')
-    await expect(run('use', 'auto')).rejects.toThrow('exit 1')
+    expect(err.pop()).toContain('api | oxr | private')
+    await expect(run('use', 'api')).rejects.toThrow('exit 1')
     expect(err.pop()).toContain('somark login')
     await expect(run('use', 'private')).rejects.toThrow('exit 1')
     expect(err.pop()).toContain('login --url')
   })
 
-  it('counts a browser login, and a key in the environment, as ready for auto', async () => {
+  it('clears the login when leaving the free tier, and does not keep the key that was already set', async () => {
     signIn()
     await run('use', 'oxr')
-    await run('use', 'auto')
-    expect(out).toContain('active_mode=auto')
+    await expect(run('use', 'api')).rejects.toThrow('exit 1')
+    expect(err.pop()).toContain('somark login')
 
     mocks.entries.clear()
     vi.stubEnv('SOMARK_API_KEY', 'sk-official')
     await run('use', 'oxr')
-    await run('use', 'auto')
-    expect(await status()).toMatchObject({ logged_in: true, active_mode: 'auto' })
+    await expect(run('use', 'api')).rejects.toThrow('exit 1')
+    expect(err.pop()).toContain('somark login')
+    const { resolveConfig } = await import('../src/config')
+    expect(resolveConfig().apiKey).toBeUndefined()
   })
 
   it('keeps a session away from the free tier', async () => {
@@ -326,14 +351,15 @@ describe('somark use', () => {
     await run('use', 'oxr')
     expect(await status()).toMatchObject({ logged_in: true, method: 'oxr', credential: 'oxr', project_id: null })
     await run('parse', file('a.pdf'))
-    expect(requests[0].url).toBe(`${OXR}/parse/sync`)
-    expect(requests[0].headers.Authorization).toBeUndefined()
+    const sent = requests.find(request => request.url.endsWith('/parse/sync'))
+    expect(sent?.url).toBe(`${OXR}/parse/sync`)
+    expect(sent?.headers.Authorization).toBeUndefined()
   })
 })
 
 describe('somark parse on the free tier', () => {
   it('checks the limits before sending anything', async () => {
-    writeConfig('active_mode = "oxr"\n')
+    writeConfig(`base_url = "${OXR}"\n`)
     await expect(run('parse', file('a.docx', 'PK'))).rejects.toThrow('exit 1')
     expect(err.pop()).toContain('.docx')
     await expect(run('parse', file('nosuffix', 'x'))).rejects.toThrow('exit 1')
@@ -344,7 +370,7 @@ describe('somark parse on the free tier', () => {
   })
 
   it('stops a batch when one file is missing', async () => {
-    writeConfig('active_mode = "oxr"\n')
+    writeConfig(`base_url = "${OXR}"\n`)
     await expect(run('parse', file('a.pdf'), path.join(dir, 'missing.pdf'), '--out', dir)).rejects.toThrow('exit 1')
     expect(err.pop()).toContain('File not found')
     expect(out.join('\n')).not.toContain('Summary:')
@@ -352,7 +378,7 @@ describe('somark parse on the free tier', () => {
   })
 
   it('lets an explicit private address skip the free tier format ban', async () => {
-    writeConfig('active_mode = "oxr"\n')
+    writeConfig(`base_url = "${OXR}"\n`)
     await run('--base-url', PRIVATE, 'parse', file('a.docx', 'PK'))
     expect(requests[0].url).toBe(`${PRIVATE}/parse/sync`)
     expect(apiKeyOf(0)).toBeNull()
@@ -365,39 +391,42 @@ describe('somark parse on the free tier', () => {
 })
 
 describe('somark auth status and logout', () => {
-  it('reports the tier and logs out back to auto', async () => {
-    writeConfig('active_mode = "auto"\napi_key = "sk-official"\nbase_url = "https://somark.cn/api/v1"\n')
-    expect(await status()).toMatchObject({ logged_in: true, active_mode: 'auto', profile: 'default', base_url: 'https://somark.cn/api/v1' })
+  it('reports the tier, and logs out clearing base_url and api_key', async () => {
+    writeConfig('api_key = "sk-official"\nbase_url = "https://somark.cn/api/v1"\n')
+    expect(await status()).toMatchObject({ logged_in: true, active_mode: 'api', profile: 'default', base_url: 'https://somark.cn/api/v1' })
     expect(process.exitCode).toBe(0)
 
     await run('logout')
-    expect(out).toContain('✓ Logged out; active_mode reset to auto')
+    expect(out.join('\n')).toContain('已退出，配置文件里的 base_url 和 api_key 已清除')
     const after = await status()
-    expect(after).toMatchObject({ logged_in: false, active_mode: 'auto' })
+    expect(after).toMatchObject({ logged_in: false, active_mode: 'api' })
     expect(process.exitCode).toBe(1)
-    expect(readConfig()).toBe('active_mode = "auto"\n')
+    expect(readConfig().trim()).toBe('')
   })
 
   it('keeps a long private address on one line', async () => {
     const long = `https://private.example/${'segment-'.repeat(30)}api/v1`
-    writeConfig(`active_mode = "private"\nprivate_base_url = "${long}"\nprivate_api_key = ""\n`)
+    writeConfig(`base_url = "${long}"\n`)
     await run('auth', 'status', '--output', 'json')
     expect(out[out.length - 1]).not.toContain('\n')
     expect(JSON.parse(out[out.length - 1])).toMatchObject({ base_url: long, method: 'private', logged_in: true })
   })
 
   it('prints the tier in text', async () => {
-    writeConfig('active_mode = "oxr"\n')
+    writeConfig(`base_url = "${OXR}"\n`)
     await run('auth', 'status')
     expect(out).toEqual(['active_mode=oxr', 'Ready (oxr)'])
-    writeConfig('active_mode = "private"\n')
+    writeConfig(`base_url = "${PRIVATE}"\n`)
     await run('auth', 'status')
-    expect(out.slice(-2)).toEqual(['active_mode=private', 'Not ready for current mode'])
+    expect(out.slice(-2)).toEqual(['active_mode=private', 'Ready (private)'])
+    writeConfig('')
+    await run('auth', 'status')
+    expect(out.slice(-2)).toEqual(['active_mode=api', 'Not ready for current mode'])
     expect(process.exitCode).toBe(1)
   })
 
   it('switches a browser login back to auto', async () => {
-    writeConfig('active_mode = "oxr"\n')
+    writeConfig(`base_url = "${OXR}"\n`)
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
       requests.push({ url, headers: {}, body: init.body })
       if (url.endsWith('/requests')) {
@@ -427,7 +456,7 @@ describe('somark auth status and logout', () => {
       })
     })
     await run('login', '--region', 'cn', '--no-open')
-    expect(readConfig()).toContain('active_mode = "auto"')
-    expect(await status()).toMatchObject({ logged_in: true, credential: 'session', active_mode: 'auto' })
+    expect(readConfig()).toBe('base_url = "https://somark.cn/api/v1"\n')
+    expect(await status()).toMatchObject({ logged_in: true, credential: 'session', active_mode: 'api' })
   })
 })

@@ -12,7 +12,7 @@ import type { SessionManager } from '../auth/session-manager.js'
 import { nowSeconds, type Session } from '../auth/session.js'
 import { sameOrigin } from '../auth/sites.js'
 import { SoMark } from '../client.js'
-import { getConfigValue, resolveConfig } from '../config.js'
+import { getConfigValue, resolveConfig, type ResolvedConfig } from '../config.js'
 import { AuthenticationError, ConnectionError } from '../errors.js'
 import { cliSessions } from './sessions.js'
 
@@ -48,16 +48,24 @@ export async function gatherCredentials(
   opts: GlobalOptions = {},
   sessions: SessionManager = cliSessions(),
 ): Promise<Credentials> {
-  let mode: string
+  let cfg: ResolvedConfig | undefined
   try {
-    mode = resolveConfig({ apiKey: opts.apiKey, baseUrl: opts.baseUrl }).activeMode
+    cfg = resolveConfig({ apiKey: opts.apiKey, baseUrl: opts.baseUrl })
   } catch {
-    mode = 'auto'
+    cfg = undefined
   }
-  if (mode !== 'auto') return { use: 'none' }
+  if (cfg && cfg.activeMode !== 'api') return { use: 'none' }
+  // The key and the address are a pair: resolveConfig decided whether this address takes the configured key.
+  const source = cfg?.apiKeySource
+  const configured: ApiKey | undefined =
+    cfg?.apiKey && (source === 'env' || source === 'file')
+      ? { value: cfg.apiKey, source, at: sessions.state.seenAt(source, cfg.apiKey, nowSeconds()) }
+      : undefined
   const key: ApiKey | undefined = opts.apiKey
     ? { value: opts.apiKey, source: 'option' }
-    : configuredApiKey(sessions)
+    : cfg
+      ? configured
+      : configuredApiKey(sessions)
   const session = opts.apiKey ? undefined : await sessions.load()
   return chooseCredential(session, key)
 }
@@ -73,6 +81,11 @@ export async function makeClient(cmd: Command): Promise<SoMark> {
   const sessions = cliSessions()
   const credentials = await gatherCredentials(opts, sessions)
   const { session } = credentials
+  if (opts.baseUrl && credentials.use !== 'session') {
+    // This address is not the official tier's (a private deployment, the free tier): the login does not go there either.
+    const saved = await sessions.load()
+    if (saved && !sessionAccepts(opts.baseUrl, saved)) console.error(sessionBlockedNotice(saved, `--base-url ${opts.baseUrl}`))
+  }
   if (credentials.use === 'session' && session && !sessionAccepts(opts.baseUrl, session)) {
     // --base-url names another host: the token never goes there. This request goes without the session,
     // and resolveConfig decides its credential (no official key to a host outside SoMark).

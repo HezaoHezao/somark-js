@@ -56,10 +56,10 @@ describe('UsageClient', () => {
         daily_free_limit: 500,
         usage: {
           range: { start_date: null, end_date: '2026-12-10' },
-          total_pages: 163,
+          consumed_total_pages: 163,
           projects: [
-            { project_id: 'prj_60', project_name: '合同解析', total_pages: 63 },
-            { project_id: null, project_name: null, total_pages: 100 },
+            { project_id: 'prj_60', project_name: '合同解析', consumed_pages: 63 },
+            { project_id: null, project_name: null, consumed_pages: 100 },
           ],
         },
       },

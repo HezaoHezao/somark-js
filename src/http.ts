@@ -23,7 +23,6 @@ export interface HttpClientOptions {
   session?: SessionCredential
   /** Why no request may be sent, when it may not. Ignored with a session. */
   requestBlocked?: string
-  privateBaseUrl?: string
   activeMode?: string
 }
 
@@ -37,7 +36,6 @@ export class HttpClient {
   private maxRetries: number
   private session: SessionCredential | undefined
   private requestBlocked: string | undefined
-  private privateBaseUrl: string | undefined
   private activeMode: string | undefined
 
   constructor(opts: HttpClientOptions) {
@@ -47,7 +45,6 @@ export class HttpClient {
     this.maxRetries = opts.maxRetries
     this.session = opts.session
     this.requestBlocked = opts.session ? undefined : opts.requestBlocked
-    this.privateBaseUrl = opts.privateBaseUrl
     this.activeMode = opts.activeMode
   }
 
@@ -61,10 +58,6 @@ export class HttpClient {
 
   getRequestBlocked(): string | undefined {
     return this.requestBlocked
-  }
-
-  getPrivateBaseUrl(): string | undefined {
-    return this.privateBaseUrl
   }
 
   getActiveMode(): string | undefined {

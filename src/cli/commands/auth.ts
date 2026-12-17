@@ -2,14 +2,7 @@ import { Command } from 'commander'
 import chalk from 'chalk'
 import { maskKey, statusLines } from '../../auth/credential-choice.js'
 import { tr } from '../../auth/locale.js'
-import {
-  clearConfig,
-  getConfigValue,
-  hasOfficialCredentials,
-  hasPrivateCredentials,
-  resolveConfig,
-  saveConfig,
-} from '../../config.js'
+import { clearConfig, getConfigValue, hasOfficialCredentials, LEGACY_TIER_KEYS, resolveConfig } from '../../config.js'
 import { examples } from '../help.js'
 import { gatherCredentials, globalOptions } from '../runtime.js'
 import { cliSessions } from '../sessions.js'
@@ -24,23 +17,24 @@ export function registerAuthCommands(program: Command): void {
     .addHelpText('after', examples('somark auth status', 'somark auth status --output json'))
     .action(showStatus)
 
-  auth.command('logout').description('Clear saved credentials and reset active_mode to auto').action(logout)
-  program.command('logout').description('Clear saved credentials and reset active_mode to auto').action(logout)
+  auth.command('logout').description('Revoke the login and clear base_url and api_key from the config file').action(logout)
+  program.command('logout').description('Revoke the login and clear base_url and api_key from the config file').action(logout)
 }
 
 /** Readiness of the active tier. The free tier is always ready. */
 async function showStatus(opts: { output: string }, cmd: Command): Promise<void> {
   const cfg = resolveConfig()
-  const mode = cfg.activeMode || 'auto'
+  const mode = cfg.activeMode || 'api'
   const sessions = cliSessions()
 
   let loggedIn: boolean
   if (mode === 'oxr') loggedIn = true
-  else if (mode === 'private') loggedIn = hasPrivateCredentials()
+  // The private deployment's address is set; whether it needs a key is up to the deployment.
+  else if (mode === 'private') loggedIn = true
   // A browser login needs no API key, so a block for a missing key does not apply to it.
   else loggedIn = (await sessions.load()) !== undefined || (hasOfficialCredentials() && !cfg.requestBlocked)
 
-  const credentials = mode === 'auto' ? await gatherCredentials(globalOptions(cmd), sessions) : undefined
+  const credentials = mode === 'api' ? await gatherCredentials(globalOptions(cmd), sessions) : undefined
   const session = credentials?.session
   const key = credentials?.key
   const payload = {
@@ -78,13 +72,16 @@ async function showStatus(opts: { output: string }, cmd: Command): Promise<void>
   process.exitCode = loggedIn ? 0 : 1
 }
 
-/** Revoke the session, clear the saved credentials and go back to the auto tier. */
+/** Revoke the session and clear base_url and api_key from the config file. */
 async function logout(): Promise<void> {
   await endSavedSession()
   // The Python CLI's own session pointers stay: its session is not this CLI's to end.
-  clearConfig('api_key', 'base_url', 'private_api_key', 'private_base_url', 'active_mode')
-  saveConfig({ active_mode: 'auto' })
-  console.log(chalk.green('✓ Logged out; active_mode reset to auto'))
+  clearConfig('api_key', 'base_url', ...LEGACY_TIER_KEYS)
+  console.log(
+    chalk.green(
+      `✓ ${tr('已退出，配置文件里的 base_url 和 api_key 已清除', 'Logged out; base_url and api_key were cleared from the config file')}`,
+    ),
+  )
 }
 
 /** Revoke this machine's saved session on the server, then delete it here. Returns whether there was one. */

@@ -31,7 +31,6 @@ export class SoMark {
       timeout: cfg.timeout,
       maxRetries: cfg.maxRetries,
       requestBlocked: cfg.requestBlocked,
-      privateBaseUrl: cfg.privateBaseUrl,
       activeMode: cfg.activeMode,
     })
     this.parser = new DocumentParser(this._http)
