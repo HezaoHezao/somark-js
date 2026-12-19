@@ -4,9 +4,11 @@ export { PDFProcessor } from './resources/pdf.js'
 export { SoMarkDownPreview } from './resources/preview.js'
 export { DocumentParser } from './resources/parser.js'
 export { UsageClient } from './resources/usage.js'
+export type { UsageQuery } from './resources/usage.js'
 export {
   SoMarkError,
   AuthenticationError,
+  CredentialRejectedError,
   InsufficientBalanceError,
   RateLimitError,
   UnsupportedFileError,
@@ -23,6 +25,7 @@ export type {
   ElementFormats,
   ParseResponseData,
   UsageData,
+  UsageBlock,
   ToImagesResult,
   TaskStatus,
   SoMarkResponseData,

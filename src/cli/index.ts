@@ -9,6 +9,8 @@ import { registerPreviewCommand } from './commands/preview.js'
 import { registerDoctorCommand } from './commands/doctor.js'
 import { registerConfigCommand } from './commands/config.js'
 import { registerLoginCommand } from './commands/login.js'
+import { registerAuthCommands } from './commands/auth.js'
+import { registerUseCommand } from './commands/use.js'
 import { examples } from './help.js'
 import { setWarningsSuppressed } from '../warnings.js'
 
@@ -19,7 +21,7 @@ program
   .description('SoMark SDK + CLI — Document parsing, PDF processing, and SoMarkDown preview. [JS]')
   .version(version)
   .helpOption('-h, --help', 'display help for command')
-  .option('--api-key <key>', 'API key', process.env.SOMARK_API_KEY)
+  .option('--api-key <key>', 'API key for this command. Env SOMARK_API_KEY does not override the active mode.')
   .option('--base-url <url>', 'Base URL')
   .option('--timeout <seconds>', 'Request timeout in seconds', '60')
   .option('--no-warnings', 'Suppress SoMark warnings')
@@ -32,6 +34,8 @@ registerPreviewCommand(program)
 registerDoctorCommand(program)
 registerConfigCommand(program)
 registerLoginCommand(program)
+registerUseCommand(program)
+registerAuthCommands(program)
 
 program.hook('preAction', (_thisCommand, actionCommand) => {
   const optsWithGlobals = actionCommand.optsWithGlobals?.() ?? program.opts()

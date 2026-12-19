@@ -28,7 +28,7 @@ const mockUsageData = {
     remaining_paid_pages: 104410,
     remaining_free_pages_today: 295,
     remaining_free_pages_this_month: 578,
-    dashboard_url: 'https://somark.tech/workbench',
+    dashboard_url: 'https://somark.cn/workbench',
   },
 }
 
@@ -157,7 +157,7 @@ describe('Usage', () => {
     expect(u.remainingPaidPages).toBe(104410)
     expect(u.remainingFreePagesToday).toBe(295)
     expect(u.remainingFreePagesThisMonth).toBe(578)
-    expect(u.dashboardUrl).toContain('somark.tech')
+    expect(u.dashboardUrl).toContain('somark.cn')
   })
 
   it('reads API warnings', () => {

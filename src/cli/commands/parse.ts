@@ -1,7 +1,9 @@
 import { Command } from 'commander'
 import chalk from 'chalk'
+import * as fs from 'fs'
 import ora from 'ora'
-import { SoMark } from '../../client.js'
+import { enforceOxrInputLimits, isOxrEndpoint, resolveConfig } from '../../config.js'
+import { InvalidParamError } from '../../errors.js'
 import {
   normalizeSaveFormats,
   planOutput,
@@ -11,6 +13,7 @@ import {
 } from '../../models.js'
 import { examples } from '../help.js'
 import { resolveCliFileInputs } from '../../resources/parse-core.js'
+import { globalOptions, isCredentialOrConnectionError, makeClient } from '../runtime.js'
 
 export function registerParseCommand(program: Command): void {
   program
@@ -42,13 +45,6 @@ export function registerParseCommand(program: Command): void {
       'somark parse --task-id TASK_ID --wait',
     ))
     .action(async (filesArg: string[] | undefined, opts: Record<string, unknown>, cmd: Command) => {
-      const parentOpts = cmd.parent?.opts() ?? {}
-      const client = new SoMark({
-        apiKey: parentOpts['apiKey'] as string | undefined,
-        baseUrl: parentOpts['baseUrl'] as string | undefined,
-        timeout: parentOpts['timeout'] ? Number(parentOpts['timeout']) : undefined,
-      })
-
       const formats = normalizeSaveFormats(opts.formats as string)
       const extractConfig = {
         enableTitleLevelRecognition: !!opts.titleLevels,
@@ -69,6 +65,13 @@ export function registerParseCommand(program: Command): void {
       const isBatch = files.length > 1 || opts.fileList !== undefined
 
       try {
+        const client = await makeClient(cmd)
+        if (files.length) {
+          const missing = files.filter(file => !fs.existsSync(file))
+          if (missing.length) throw new InvalidParamError(`File not found: ${missing.join(', ')}`)
+          const { apiKey, baseUrl } = globalOptions(cmd)
+          if (isOxrEndpoint(resolveConfig({ apiKey, baseUrl }).baseUrl)) await enforceOxrInputLimits(files)
+        }
         if (opts.taskId) {
           const task = client.parser.task(opts.taskId as string)
           if (opts.wait) {
@@ -142,7 +145,7 @@ export function registerParseCommand(program: Command): void {
       } catch (err) {
         const e = err as Error
         console.error(chalk.red(`✗ ${e.message}`))
-        process.exit(e.constructor.name.includes('Auth') || e.constructor.name.includes('Connection') ? 2 : 1)
+        process.exit(isCredentialOrConnectionError(err) ? 2 : 1)
       }
     })
 }

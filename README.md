@@ -14,6 +14,22 @@ This repository is the JavaScript/TypeScript implementation of the shared SoMark
 npm install somark-js
 ```
 
+## Log in
+
+```bash
+somark login                    # authorize in the browser
+somark login --region ai        # choose the site: cn or ai
+somark login --api-key sk-...   # import an API key instead
+somark login --url <private-base> --api-key <key>   # a private deployment
+somark use api                  # or oxr (free tier), private
+somark auth status
+somark logout
+```
+
+`login` opens the browser. After you confirm a project, the CLI stores that session in the system credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service) and never in a file. When a session and an API key are both present, the one configured later is used. `SOMARK_LANG=zh|en` overrides the detected language, which also decides the default site. `use` switches `api` (official API), `oxr`, or `private`. `login` switches back to `api`. `auth status` reports whether the active tier is ready.
+
+The session belongs to the CLI. In code, pass a key: `new SoMark({ apiKey })`.
+
 ## Documentation
 
 Read the official documentation at [docs.somark.tech/documentation](https://docs.somark.tech/open-source-tools).
@@ -23,8 +39,8 @@ The docs cover authentication, CLI usage, SDK examples, async tasks, local previ
 ## Requirements
 
 - Node.js 18+
-- A SoMark API key for remote parsing and usage queries
-- No API key required for local PDF utilities or SoMarkDown preview
+- A browser login (CLI) or a SoMark API key for remote parsing and usage queries. `somark usage` reports remaining pages for the whole account, plus successful pages used by each project. Dates and `--project-id` filter only the usage, not the remaining pages
+- No login required for local PDF utilities or SoMarkDown preview
 - Docker/Ubuntu Python PDF rendering may require system libraries: `apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0`
 
 ## License

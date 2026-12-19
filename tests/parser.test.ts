@@ -8,9 +8,13 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 
-function createMockHttp(apiKey: string | undefined): HttpClient {
+function createMockHttp(apiKey: string | undefined, baseUrl = 'https://somark.cn/api/v1'): HttpClient {
   return {
     getApiKey: () => apiKey,
+    hasSession: () => false,
+    getBaseUrl: () => baseUrl,
+    getRequestBlocked: () => undefined,
+    getPrivateBaseUrl: () => undefined,
     post: vi.fn(),
   } as unknown as HttpClient
 }
@@ -41,6 +45,43 @@ describe('DocumentParser', () => {
     const http = createMockHttp(undefined)
     const parser = new DocumentParser(http)
     await expect(parser.parse({ file: tmpFile })).rejects.toThrow(AuthenticationError)
+  })
+
+  it('sends a new idempotency key with every submission', async () => {
+    const http = createMockHttp('sk-test')
+    const post = http.post as ReturnType<typeof vi.fn>
+    post.mockResolvedValue(mockParseApiResponse)
+    const parser = new DocumentParser(http)
+    await parser.parse({ file: tmpFile })
+    await parser.parse({ file: tmpFile })
+    await parser.create({ file: tmpFile })
+    const keys = post.mock.calls.map(call => call[3]['Idempotency-Key'])
+    expect(new Set(keys).size).toBe(3)
+    for (const key of keys) expect(key).toMatch(/^[\w-]{16,64}$/)
+  })
+
+  it('follows a task that /parse/sync returned without its result', async () => {
+    vi.useFakeTimers()
+    try {
+      const http = createMockHttp('sk-test')
+      const post = http.post as ReturnType<typeof vi.fn>
+      post.mockResolvedValueOnce({ code: 0, data: { task_id: 'abc123', status: 'PROCESSING' } })
+      post.mockResolvedValueOnce({ ...mockParseApiResponse, data: { ...mockParseApiResponse.data, status: 'SUCCESS' } })
+      const parsing = new DocumentParser(http).parse({ file: tmpFile })
+      await vi.advanceTimersByTimeAsync(3000)
+      const response = await parsing
+      expect(response.taskId).toBe('abc123')
+      expect(response.sourceFileName).toBe(path.basename(tmpFile))
+      expect(post.mock.calls[1].slice(0, 2)).toEqual(['/parse/async_check', { task_id: 'abc123' }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('fails when /parse/sync returns a failed task', async () => {
+    const http = createMockHttp('sk-test')
+    ;(http.post as ReturnType<typeof vi.fn>).mockResolvedValue({ code: 0, data: { task_id: 'abc123', status: 'FAILED' } })
+    await expect(new DocumentParser(http).parse({ file: tmpFile })).rejects.toThrow('Task abc123 failed')
   })
 
   it('parse returns ParseResponse', async () => {

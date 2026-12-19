@@ -243,11 +243,41 @@ async function downloadOutputFile(targetPath: string, url: string): Promise<void
   fs.writeFileSync(targetPath, bytes)
 }
 
+export interface UsageBlock {
+  range: { startDate: string | null; endDate: string | null }
+  totalPages: number
+  projects: Array<{ projectId: string | null; projectName: string; totalPages: number }>
+}
+
+function usageBlock(raw: unknown): UsageBlock | null {
+  if (!raw || typeof raw !== 'object') return null
+  const block = raw as Record<string, unknown>
+  const range = (block.range ?? {}) as Record<string, unknown>
+  const projects = Array.isArray(block.projects) ? block.projects : []
+  return {
+    range: {
+      startDate: (range.start_date as string) ?? null,
+      endDate: (range.end_date as string) ?? null,
+    },
+    totalPages: Number(block.consumed_total_pages ?? block.total_pages) || 0,
+    projects: projects
+      .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+      .map(item => ({
+        projectId: item.project_id === null || item.project_id === undefined ? null : String(item.project_id),
+        projectName: String(item.project_name ?? ''),
+        totalPages: Number(item.consumed_pages ?? item.total_pages) || 0,
+      })),
+  }
+}
+
 export interface UsageData extends SoMarkResponseData {
   remainingPaidPages: number
   remainingFreePagesToday: number
   remainingFreePagesThisMonth: number
   dashboardUrl: string
+  dailyFreeLimit?: number | null
+  monthlyFreeLimit?: number | null
+  usage?: UsageBlock | null
 }
 
 export class Usage implements UsageData {
@@ -259,6 +289,9 @@ export class Usage implements UsageData {
   remainingFreePagesToday: number
   remainingFreePagesThisMonth: number
   dashboardUrl: string
+  dailyFreeLimit: number | null
+  monthlyFreeLimit: number | null
+  usage: UsageBlock | null
 
   constructor(data: UsageData) {
     this.ok = data.ok
@@ -269,6 +302,9 @@ export class Usage implements UsageData {
     this.remainingFreePagesToday = data.remainingFreePagesToday
     this.remainingFreePagesThisMonth = data.remainingFreePagesThisMonth
     this.dashboardUrl = data.dashboardUrl
+    this.dailyFreeLimit = data.dailyFreeLimit ?? null
+    this.monthlyFreeLimit = data.monthlyFreeLimit ?? null
+    this.usage = data.usage ?? null
   }
 
   toJSON(): UsageData {
@@ -279,6 +315,9 @@ export class Usage implements UsageData {
       remainingFreePagesToday: this.remainingFreePagesToday,
       remainingFreePagesThisMonth: this.remainingFreePagesThisMonth,
       dashboardUrl: this.dashboardUrl,
+      dailyFreeLimit: this.dailyFreeLimit,
+      monthlyFreeLimit: this.monthlyFreeLimit,
+      usage: this.usage,
     }
   }
 
@@ -293,7 +332,10 @@ export class Usage implements UsageData {
       remainingPaidPages: (apiData.remaining_paid_pages as number) ?? 0,
       remainingFreePagesToday: (apiData.remaining_free_pages_today as number) ?? 0,
       remainingFreePagesThisMonth: (apiData.remaining_free_pages_this_month as number) ?? 0,
-      dashboardUrl: (apiData.dashboard_url as string) ?? 'https://somark.tech/workbench',
+      dashboardUrl: (apiData.dashboard_url as string) ?? 'https://somark.cn/workbench',
+      dailyFreeLimit: (apiData.daily_free_limit as number) ?? null,
+      monthlyFreeLimit: (apiData.monthly_free_limit as number) ?? null,
+      usage: usageBlock(apiData.usage),
     })
   }
 }
